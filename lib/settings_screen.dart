@@ -6,10 +6,13 @@ import 'package:traccar_client/main.dart';
 import 'package:traccar_client/password_service.dart';
 import 'package:traccar_client/qr_code_screen.dart';
 
+import 'complexus/beacon_screen.dart';
+import 'about_screen.dart';
 import 'geolocation_service.dart';
 import 'l10n/app_localizations.dart';
 import 'preferences.dart';
 
+// Complexus Limited modifications: beacon settings and About entry points.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -30,41 +33,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _editSetting(String title, String key, bool isInt) async {
-    final initialValue = isInt
-        ? Preferences.instance.getInt(key)?.toString() ?? '0'
-        : Preferences.instance.getString(key) ?? '';
+    final initialValue =
+        isInt
+            ? Preferences.instance.getInt(key)?.toString() ?? '0'
+            : Preferences.instance.getString(key) ?? '';
 
     final controller = TextEditingController(text: initialValue);
     final errorMessage = AppLocalizations.of(context)!.invalidValue;
 
     final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          keyboardType: isInt ? TextInputType.number : TextInputType.text,
-          inputFormatters: isInt ? [FilteringTextInputFormatter.digitsOnly] : [],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizations.of(context)!.cancelButton),
+      builder:
+          (context) => AlertDialog(
+            scrollable: true,
+            title: Text(title),
+            content: TextField(
+              controller: controller,
+              keyboardType: isInt ? TextInputType.number : TextInputType.text,
+              inputFormatters:
+                  isInt ? [FilteringTextInputFormatter.digitsOnly] : [],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(AppLocalizations.of(context)!.cancelButton),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, controller.text),
+                child: Text(AppLocalizations.of(context)!.saveButton),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: Text(AppLocalizations.of(context)!.saveButton),
-          ),
-        ],
-      ),
     );
 
     if (result != null && result.isNotEmpty) {
       if (key == Preferences.url) {
         final uri = Uri.tryParse(result);
-        if (uri == null || uri.host.isEmpty || !(uri.scheme == 'http' || uri.scheme == 'https')) {
-          messengerKey.currentState?.showSnackBar(SnackBar(content: Text(errorMessage)));
+        if (uri == null ||
+            uri.host.isEmpty ||
+            !(uri.scheme == 'http' || uri.scheme == 'https')) {
+          messengerKey.currentState?.showSnackBar(
+            SnackBar(content: Text(errorMessage)),
+          );
           return;
         }
       }
@@ -88,24 +98,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final controller = TextEditingController();
     final result = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        content: TextField(
-          controller: controller,
-          decoration: InputDecoration(labelText: AppLocalizations.of(context)!.passwordLabel),
-          obscureText: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(AppLocalizations.of(context)!.cancelButton),
+      builder:
+          (context) => AlertDialog(
+            scrollable: true,
+            content: TextField(
+              controller: controller,
+              decoration: InputDecoration(
+                labelText: AppLocalizations.of(context)!.passwordLabel,
+              ),
+              obscureText: true,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(AppLocalizations.of(context)!.cancelButton),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(AppLocalizations.of(context)!.saveButton),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(AppLocalizations.of(context)!.saveButton),
-          ),
-        ],
-      ),
     );
     if (result == true) {
       await PasswordService.setPassword(controller.text);
@@ -135,20 +148,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final accuracyOptions = ['highest', 'high', 'medium', 'low'];
     return ListTile(
       title: Text(AppLocalizations.of(context)!.accuracyLabel),
-      subtitle: Text(_getAccuracyLabel(Preferences.instance.getString(Preferences.accuracy))),
+      subtitle: Text(
+        _getAccuracyLabel(Preferences.instance.getString(Preferences.accuracy)),
+      ),
       onTap: () async {
         final selectedAccuracy = await showDialog<String>(
           context: context,
-          builder: (context) => SimpleDialog(
-            title: Text(AppLocalizations.of(context)!.accuracyLabel),
-            children: accuracyOptions.map((option) => SimpleDialogOption(
-              child: Text(_getAccuracyLabel(option)),
-              onPressed: () => Navigator.pop(context, option),
-            )).toList(),
-          ),
+          builder:
+              (context) => SimpleDialog(
+                title: Text(AppLocalizations.of(context)!.accuracyLabel),
+                children:
+                    accuracyOptions
+                        .map(
+                          (option) => SimpleDialogOption(
+                            child: Text(_getAccuracyLabel(option)),
+                            onPressed: () => Navigator.pop(context, option),
+                          ),
+                        )
+                        .toList(),
+              ),
         );
         if (selectedAccuracy != null) {
-          await Preferences.instance.setString(Preferences.accuracy, selectedAccuracy);
+          await Preferences.instance.setString(
+            Preferences.accuracy,
+            selectedAccuracy,
+          );
           await GeolocationService.tracker.setConfig(Preferences.buildConfig());
           setState(() {});
         }
@@ -158,7 +182,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isHighestAccuracy = Preferences.instance.getString(Preferences.accuracy) == 'highest';
+    final isHighestAccuracy =
+        Preferences.instance.getString(Preferences.accuracy) == 'highest';
     final distance = Preferences.instance.getInt(Preferences.distance);
     return Scaffold(
       appBar: AppBar(
@@ -167,7 +192,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           IconButton(
             icon: const Icon(Icons.qr_code_scanner),
             onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const QrCodeScreen()));
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const QrCodeScreen()),
+              );
               setState(() {});
             },
           ),
@@ -175,15 +203,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       body: ListView(
         children: [
-          _buildListTile(AppLocalizations.of(context)!.idLabel, Preferences.id, false),
-          _buildListTile(AppLocalizations.of(context)!.urlLabel, Preferences.url, false),
+          ListTile(
+            leading: const Icon(Icons.sos),
+            title: const Text('Emergency Beacon'),
+            subtitle: const Text('Register and manage your B10 beacon'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const EmergencyBeaconScreen(),
+                  ),
+                ),
+          ),
+          _buildListTile(
+            AppLocalizations.of(context)!.idLabel,
+            Preferences.id,
+            false,
+          ),
+          _buildListTile(
+            AppLocalizations.of(context)!.urlLabel,
+            Preferences.url,
+            false,
+          ),
           _buildAccuracyListTile(),
-          _buildListTile(AppLocalizations.of(context)!.distanceLabel, Preferences.distance, true),
+          _buildListTile(
+            AppLocalizations.of(context)!.distanceLabel,
+            Preferences.distance,
+            true,
+          ),
           if (isHighestAccuracy || Platform.isAndroid && distance == 0)
-            _buildListTile(AppLocalizations.of(context)!.intervalLabel, Preferences.interval, true),
+            _buildListTile(
+              AppLocalizations.of(context)!.intervalLabel,
+              Preferences.interval,
+              true,
+            ),
           if (isHighestAccuracy)
-            _buildListTile(AppLocalizations.of(context)!.angleLabel, Preferences.angle, true),
-          _buildListTile(AppLocalizations.of(context)!.heartbeatLabel, Preferences.heartbeat, true),
+            _buildListTile(
+              AppLocalizations.of(context)!.angleLabel,
+              Preferences.angle,
+              true,
+            ),
+          _buildListTile(
+            AppLocalizations.of(context)!.heartbeatLabel,
+            Preferences.heartbeat,
+            true,
+          ),
           SwitchListTile(
             title: Text(AppLocalizations.of(context)!.advancedLabel),
             value: advanced,
@@ -197,37 +262,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: Preferences.instance.getBool(Preferences.buffer) ?? true,
               onChanged: (value) async {
                 await Preferences.instance.setBool(Preferences.buffer, value);
-                await GeolocationService.tracker.setConfig(Preferences.buildConfig());
+                await GeolocationService.tracker.setConfig(
+                  Preferences.buildConfig(),
+                );
                 setState(() {});
               },
             ),
           if (advanced && Platform.isAndroid)
             SwitchListTile(
               title: Text(AppLocalizations.of(context)!.wakelockLabel),
-              value: Preferences.instance.getBool(Preferences.wakelock) ?? false,
+              value:
+                  Preferences.instance.getBool(Preferences.wakelock) ?? false,
               onChanged: (value) async {
                 await Preferences.instance.setBool(Preferences.wakelock, value);
-                await GeolocationService.tracker.setConfig(Preferences.buildConfig());
+                await GeolocationService.tracker.setConfig(
+                  Preferences.buildConfig(),
+                );
                 setState(() {});
               },
             ),
           if (advanced)
             SwitchListTile(
               title: Text(AppLocalizations.of(context)!.stopDetectionLabel),
-              value: Preferences.instance.getBool(Preferences.stopDetection) ?? true,
+              value:
+                  Preferences.instance.getBool(Preferences.stopDetection) ??
+                  true,
               onChanged: (value) async {
-                await Preferences.instance.setBool(Preferences.stopDetection, value);
-                await GeolocationService.tracker.setConfig(Preferences.buildConfig());
+                await Preferences.instance.setBool(
+                  Preferences.stopDetection,
+                  value,
+                );
+                await GeolocationService.tracker.setConfig(
+                  Preferences.buildConfig(),
+                );
                 setState(() {});
               },
             ),
           if (advanced && Platform.isAndroid)
             SwitchListTile(
-              title: Text(AppLocalizations.of(context)!.preferPlatformProvidersLabel),
-              value: Preferences.instance.getBool(Preferences.preferPlatformProviders) ?? false,
+              title: Text(
+                AppLocalizations.of(context)!.preferPlatformProvidersLabel,
+              ),
+              value:
+                  Preferences.instance.getBool(
+                    Preferences.preferPlatformProviders,
+                  ) ??
+                  false,
               onChanged: (value) async {
-                await Preferences.instance.setBool(Preferences.preferPlatformProviders, value);
-                await GeolocationService.tracker.setConfig(Preferences.buildConfig());
+                await Preferences.instance.setBool(
+                  Preferences.preferPlatformProviders,
+                  value,
+                );
+                await GeolocationService.tracker.setConfig(
+                  Preferences.buildConfig(),
+                );
                 setState(() {});
               },
             ),
@@ -236,6 +324,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: Text(AppLocalizations.of(context)!.passwordLabel),
               onTap: _changePassword,
             ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('About Complexus Client'),
+            subtitle: const Text('Monitor What Matters'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap:
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AboutScreen()),
+                ),
+          ),
         ],
       ),
     );

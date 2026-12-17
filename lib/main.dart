@@ -17,7 +17,9 @@ import 'l10n/app_localizations.dart';
 import 'main_screen.dart';
 import 'managed_config_service.dart';
 import 'preferences.dart';
+import 'complexus/beacon_service.dart';
 
+// Complexus Limited modifications: branded startup and beacon service setup.
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 final navigatorKey = GlobalKey<NavigatorState>();
 final mainScreenKey = GlobalKey<MainScreenState>();
@@ -32,6 +34,7 @@ void main() async {
   };
   await Preferences.init();
   await GeolocationService.tracker.init(Preferences.buildConfig());
+  await BeaconService.instance.initialize();
   await PasswordService.migrate();
   await PushService.init();
   await ManagedConfigService.init();
@@ -55,7 +58,9 @@ class _MainAppState extends State<MainApp> {
       await _initLinks();
       await rateMyApp.init();
       final dialogContext = navigatorKey.currentContext;
-      if (dialogContext != null && dialogContext.mounted && rateMyApp.shouldOpenDialog) {
+      if (dialogContext != null &&
+          dialogContext.mounted &&
+          rateMyApp.shouldOpenDialog) {
         await rateMyApp.showRateDialog(dialogContext);
       }
     });
@@ -69,7 +74,9 @@ class _MainAppState extends State<MainApp> {
     final context = navigatorKey.currentState?.overlay?.context;
     if (Preferences.instance.getString(Preferences.password) != null) {
       if (context == null || !context.mounted) return;
-      if (!await PasswordService.authenticate(context) || !context.mounted) return;
+      if (!await PasswordService.authenticate(context) || !context.mounted) {
+        return;
+      }
     }
     if (uri.host == 'action') {
       try {
@@ -87,19 +94,20 @@ class _MainAppState extends State<MainApp> {
     if (context == null || !context.mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        content: Text(AppLocalizations.of(context)!.configurationMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(AppLocalizations.of(context)!.cancelButton),
+      builder:
+          (context) => AlertDialog(
+            content: Text(AppLocalizations.of(context)!.configurationMessage),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(AppLocalizations.of(context)!.cancelButton),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(AppLocalizations.of(context)!.okButton),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(AppLocalizations.of(context)!.okButton),
-          ),
-        ],
-      ),
     );
     if (confirmed == true) {
       await ConfigurationService.applyUri(uri);
@@ -110,19 +118,20 @@ class _MainAppState extends State<MainApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      title: 'Complexus Client',
       scaffoldMessengerKey: messengerKey,
       navigatorKey: navigatorKey,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.green,
+          seedColor: const Color(0xFF007BBA),
           brightness: Brightness.light,
         ),
       ),
       darkTheme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.green,
+          seedColor: const Color(0xFF007BBA),
           brightness: Brightness.dark,
         ),
       ),

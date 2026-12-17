@@ -1,24 +1,26 @@
-# [Traccar Client app](https://www.traccar.org/client)
+# Complexus Client
 
-[![Get it on Google Play](https://www.tananaev.com/badges/google-play.svg)](https://play.google.com/store/apps/details?id=org.traccar.client) [![Download on the App Store](https://www.tananaev.com/badges/app-store.svg)](https://itunes.apple.com/app/traccar-client/id843156974)
+Complexus Client is based on the open-source [Traccar Client](https://www.traccar.org/client).
+It retains Traccar GPS tracking and adds B10 emergency-beacon registration and SOS reporting.
+**Monitor What Matters.**
+
+Distribution links will be added when Complexus-branded releases are published.
 
 ## Overview
 
-Traccar Client is a GPS tracking app for Android and iOS. It runs in the background and sends location updates to your own server running [Traccar](https://github.com/traccar/traccar), the open-source GPS tracking platform.
+Complexus Client is a GPS tracking and personal safety app for Android and iOS. It
+retains the upstream Traccar tracking workflow and can report SOS alarms from a
+registered B10 iBeacon to a compatible Traccar reporting endpoint.
 
-- **Real-time Tracking**: See your device’s location on your private server in real time.
-- **Open-Source**: 100% free and open-source, with no ads or tracking.
-- **Customizable**: Configure update intervals, accuracy, and data usage to fit your needs.
-- **Privacy First**: Your location data is sent only to your chosen server—never to third parties.
-- **Easy Integration**: Designed to work seamlessly with the Traccar server and many third-party GPS tracking platforms.
+- **GPS tracking**: Configure location reporting and tracking behavior in the app.
+- **B10 beacon**: Register a beacon and queue SOS reports for delivery to the server.
+- **Configurable endpoint**: Existing server settings are preserved; new installations
+  use the Complexus reporting URL described below.
 
-Just enter your server address, grant location permissions, and the app will automatically send periodic location reports in the background.
-
-Don't have a Traccar server yet? [Try the live demo](https://www.traccar.org/demo-server/) or see the [installation guides](https://www.traccar.org/install-vps/) to set up your own for free.
-
-| Client App |
-|---|
-| <img src=".github/screenshot.png" alt="Traccar Client app" width="200"> |
+Location reports are sent to the configured endpoint. The inherited Firebase Messaging
+and Crashlytics integrations still use the upstream Traccar Firebase project; review
+and replace that configuration, privacy disclosures, and platform registrations before
+publishing a Complexus-branded release.
 
 ## Build
 
@@ -36,3 +38,56 @@ flutter run
 ## License
 
 Apache License, Version 2.0. See [LICENSE.txt](https://github.com/traccar/traccar-client/blob/master/LICENSE.txt) for details.
+
+## Complexus B10 beacon support
+
+The configured server URL is a Traccar Client SDK reporting endpoint, not necessarily
+the Traccar web interface. New installations default to `https://tracking.complexus.uk`;
+existing saved server settings are preserved. Verify that this hostname accepts the
+Traccar Client SDK's reporting protocol before production use.
+
+B10 registration filters Apple manufacturer data for valid iBeacon advertisements and
+stores the SOS UUID separately from the optional MAC address. The MAC is registration
+metadata only; it is not used to derive the UUID.
+
+The current Traccar Client SDK exposes `requestPosition(alarm: 'sos')` and reports
+whether that upload succeeded. The app persists pending SOS events and retries while
+running or when it next resumes. SDK limitations mean the beacon UUID, source, and
+original detection timestamp are retained in the local delivery queue but cannot be
+attached as custom attributes to the uploaded position. Confirm Traccar server alarm
+mapping and notification rules separately; an `alarm=sos` upload does not by itself
+guarantee a server notification.
+
+Android BLE monitoring is foreground-only and can be paused by the OS or app lifecycle.
+iOS uses CoreLocation iBeacon region monitoring for the selected UUID, subject to
+Always Location authorization and Apple's background execution behavior. Neither
+platform has been validated on physical devices as part of this source change; this
+feature is not an emergency-grade monitoring guarantee.
+
+### Physical-device validation checklist
+
+1. Confirm the B10's configured SOS UUID independently, then register it by pressing
+   the physical SOS button and selecting the matching discovered UUID. Verify RSSI
+   updates and ensure the registration press does not create an SOS event.
+2. Observe INFO and ACC advertising without pressing SOS; neither should appear as an
+   emergency. Press SOS afterward and confirm one SOS position reaches the configured
+   Traccar endpoint.
+3. Check Traccar's received position and server-side event rules. Confirm that its
+   `alarm=sos` field produces the intended alert; the app does not set server rules.
+4. Disconnect network access during a test activation, then restore it and bring the
+   app back to the foreground. Confirm the local queue remains pending until the SDK
+   confirms an upload.
+5. On Android, test Bluetooth off, permission denial, location services off, screen
+   lock, backgrounding, battery restrictions, and force-stop behavior on supported
+   Android versions. Disabling battery optimization does not enable background scanning.
+   Scanning is intentionally foreground-only in this implementation.
+6. On iOS, test Bluetooth and location permission states, region entry/exit, app
+   suspension and termination. Region wakeups and delivery depend on iOS authorization
+   and OS behavior and must not be assumed reliable without device testing.
+7. Verify `https://tracking.complexus.uk` is the Traccar reporting API endpoint, not
+   merely the web UI host; test the SDK reporting protocol, TLS, device registration,
+   event mapping and notifications with the server administrator.
+
+The original Traccar launcher artwork and application identifiers are retained pending
+approved Complexus brand assets and confirmation of any platform SDK licensing impacts.
+The app's About screen links to Flutter's bundled open-source licence display.

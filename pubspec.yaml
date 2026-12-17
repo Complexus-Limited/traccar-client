@@ -1,5 +1,6 @@
+# Complexus Limited modifications: branding and B10 BLE support.
 name: traccar_client
-description: "Traccar Client"
+description: "Complexus Client, based on Traccar Client"
 publish_to: 'none'
 version: 10.3.0+169
 
@@ -28,13 +29,18 @@ dependencies:
   share_plus: ^13.3.1
   managed_configurations: ^1.2.0
   material_ui: ^1.13.0
+  flutter_reactive_ble: ^5.6.0
+  permission_handler: ^13.1.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
+  shared_preferences_platform_interface: ^2.4.2
 
 flutter:
   uses-material-design: true
   generate: true
+  assets:
+    - assets/images/b10-back-guide.png

@@ -34,6 +34,13 @@ migrate_working_dir/
 /build/
 pubspec.lock
 ios/Podfile.lock
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/.cxx/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/ephemeral/
 
 # Symbolication related
 app.*.symbols
@@ -49,3 +56,22 @@ app.*.map.json
 # Flutter gen-l10n outputs
 lib/l10n/app_localizations.dart
 lib/l10n/app_localizations_*.dart
+
+# Local signing credentials and environment files
+**/key.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# Generated build intermediates and local integration backups
+.complexus-backup/
+*.bak
+*.backup
+*.orig
+
+# Android Gradle build output
+/android/build/

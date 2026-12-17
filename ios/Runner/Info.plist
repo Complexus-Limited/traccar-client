@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Complexus Limited modifications: branded display name and beacon permission text. -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>org.traccar.client.heartbeat</string>
@@ -11,7 +12,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Traccar Client</string>
+	<string>Complexus Client</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -19,7 +20,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>traccar_client</string>
+	<string>Complexus Client</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -49,9 +50,13 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Camera access is required to scan QR codes</string>
+	<string>Camera access is used to scan a QR code containing your B10 beacon MAC address.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Bluetooth is used to discover and monitor your registered B10 emergency beacon.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Bluetooth is used to discover your B10 emergency beacon.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Location required in background</string>
+	<string>Location supports GPS tracking and iBeacon region monitoring when the app is in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Location required when app is in use</string>
 	<key>NSMotionUsageDescription</key>

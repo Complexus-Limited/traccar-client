@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_android/shared_preferences_android.dart';
 import 'package:traccar_client_sdk/traccar_client_sdk.dart';
 
+// Complexus Limited modifications: new-install endpoint and beacon preferences.
 class Preferences {
   static Future<void>? _initFuture;
   static late SharedPreferencesWithCache instance;
@@ -21,6 +22,14 @@ class Preferences {
   static const String stopDetection = 'stop_detection';
   static const String preferPlatformProviders = 'prefer_platform_providers';
   static const String password = 'password';
+  static const String beaconUuid = 'complexus.beacon_uuid';
+  static const String beaconMac = 'complexus.beacon_mac';
+  static const String beaconRegistration = 'complexus.beacon_registration';
+  static const String beaconSuppressedUntil =
+      'complexus.beacon_suppressed_until';
+  static const String sosOutbox = 'complexus.sos_outbox';
+  static const String lastSosEventAt = 'complexus.last_sos_event_at';
+  static const String defaultServerUrl = 'https://tracking.complexus.uk';
 
   static Future<void> init() async {
     _initFuture ??= _createInstance();
@@ -29,25 +38,54 @@ class Preferences {
 
   static Future<void> _createInstance() async {
     instance = await SharedPreferencesWithCache.create(
-      sharedPreferencesOptions: Platform.isAndroid
-          ? SharedPreferencesAsyncAndroidOptions(backend: SharedPreferencesAndroidBackendLibrary.SharedPreferences)
-          : SharedPreferencesOptions(),
+      sharedPreferencesOptions:
+          Platform.isAndroid
+              ? SharedPreferencesAsyncAndroidOptions(
+                backend:
+                    SharedPreferencesAndroidBackendLibrary.SharedPreferences,
+              )
+              : SharedPreferencesOptions(),
       cacheOptions: SharedPreferencesWithCacheOptions(
         allowList: {
-          id, url, accuracy, distance, interval, angle, heartbeat, buffer, wakelock, stopDetection, preferPlatformProviders, password,
+          id,
+          url,
+          accuracy,
+          distance,
+          interval,
+          angle,
+          heartbeat,
+          buffer,
+          wakelock,
+          stopDetection,
+          preferPlatformProviders,
+          password,
+          beaconUuid,
+          beaconMac,
+          beaconRegistration,
+          beaconSuppressedUntil,
+          sosOutbox,
+          lastSosEventAt,
         },
       ),
     );
     if (Platform.isAndroid) {
       for (final key in {interval, distance, angle, heartbeat}) {
         if (instance.get(key) is String) {
-          await instance.setInt(key, int.tryParse(instance.getString(key) ?? '') ?? 0);
+          await instance.setInt(
+            key,
+            int.tryParse(instance.getString(key) ?? '') ?? 0,
+          );
         }
       }
     }
+    if (instance.getString(url) == null) {
+      await instance.setString(url, defaultServerUrl);
+    }
     if (instance.getString(id) == null) {
-      await instance.setString(id, (Random().nextInt(90000000) + 10000000).toString());
-      await instance.setString(url, 'http://demo.traccar.org:5055');
+      await instance.setString(
+        id,
+        (Random().nextInt(90000000) + 10000000).toString(),
+      );
       await instance.setString(accuracy, 'medium');
       await instance.setInt(interval, 300);
       await instance.setInt(distance, 75);
@@ -75,7 +113,8 @@ class Preferences {
       ),
       wakeLock: instance.getBool(wakelock) ?? false,
       buffer: instance.getBool(buffer) ?? true,
-      preferPlatformProviders: instance.getBool(preferPlatformProviders) ?? false,
+      preferPlatformProviders:
+          instance.getBool(preferPlatformProviders) ?? false,
     );
   }
 }
