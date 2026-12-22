@@ -54,13 +54,28 @@ jobs:
           GROOVY
           log="$RUNNER_TEMP/b10-kotlin.log"
           set +e
-          gradle -p android -I "$RUNNER_TEMP/b10-tests.init.gradle" :app:runBeaconRegistrationMain --stacktrace > "$log" 2>&1
-          result=$?
+          for attempt in 1 2; do
+            echo "Gradle attempt $attempt of 2" > "$log"
+            gradle -p android -I "$RUNNER_TEMP/b10-tests.init.gradle" :app:runBeaconRegistrationMain --stacktrace >> "$log" 2>&1
+            result=$?
+            if [ "$result" -eq 0 ]; then
+              if grep -Fxq 'All 3 beacon registration tests passed' "$log"; then
+                echo 'Verified exact three-test success marker.'
+                break
+              fi
+              echo 'ERROR: Expected three-test success marker not found' | tee -a "$log"
+              result=1
+              break
+            fi
+            if [ "$attempt" -eq 1 ] && grep -Eiq 'Could not resolve|Could not get resource|Could not GET|Could not HEAD' "$log" && grep -Eiq 'Read timed out|Connection reset|Connection timed out|Connect timed out|Temporary failure in name resolution|UnknownHostException|SocketTimeoutException|HTTP (429|500|502|503|504)|status code (429|500|502|503|504)|Repository .* disabled due to earlier error|Could not get resource' "$log"; then
+              echo 'Transient dependency-resolution failure detected; retrying once after 15 seconds.'
+              sleep 15
+            else
+              echo 'Non-transient failure or retry exhausted; not retrying.'
+              break
+            fi
+          done
           tail -n 80 "$log"
-          if [ "$result" -eq 0 ] && ! grep -Fq 'All 3 beacon registration tests passed' "$log"; then
-            echo 'ERROR: Expected three-test success marker not found' | tee -a "$log"
-            result=1
-          fi
           if [ "$result" -ne 0 ]; then
             python3 - "$log" "$RUNNER_TEMP/b10-summary.txt" <<'PY'
           import re, sys
