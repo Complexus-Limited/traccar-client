@@ -1,0 +1,66 @@
+name: B10 Registration QA
+
+on:
+  push:
+    branches:
+      - copilot/restore-android-background-detection-again
+  pull_request:
+    branches:
+      - complexus-b10-clean
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registration-unit:
+    name: Kotlin registration regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Kotlin command-line compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output /tmp/kotlin-compiler.zip https://<scrubbed-url-domain>/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q /tmp/kotlin-compiler.zip -d "$RUNNER_TEMP/kotlin"
+          echo "$RUNNER_TEMP/kotlin/kotlinc/bin" >> "$GITHUB_PATH"
+      - name: Compile and execute the three regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/b10-classes"
+          kotlinc \
+            android/app/src/main/kotlin/org/traccar/client/BeaconRegistration.kt \
+            android/app/src/test/kotlin/org/traccar/client/BeaconRegistrationTest.kt \
+            -d "$RUNNER_TEMP/b10-classes"
+          kotlin -classpath "$RUNNER_TEMP/b10-classes" org.traccar.client.BeaconRegistrationTest
+
+  flutter-android:
+    name: Flutter analysis, tests and debug Android build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter dependencies
+        run: flutter pub get
+      - name: Flutter static analysis
+        run: flutter analyze
+      - name: Flutter tests
+        run: flutter test
+      - name: Android debug APK build
+        run: flutter build apk --debug
