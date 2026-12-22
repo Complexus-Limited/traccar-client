@@ -24,6 +24,9 @@ plugins {
     id("com.google.firebase.crashlytics") version("3.0.6") apply false
     // END: FlutterFire Configuration
     id("org.jetbrains.kotlin.android") version "2.4.10" apply false
+    // KSP plugin for generating BuildConfig and buildconfig annotations
+    id("com.google.devtools.ksp") version "1.9.20-1.0.13" apply false
 }
+
 
 include(":app")

@@ -11,12 +11,19 @@ object B10SosDecoder {
         val txPower: Int?
     )
 
-    fun decode(serviceUuid: String, serviceData: ByteArray): B10SosFrame? {
+    fun decode(serviceUuid: String?, serviceData: ByteArray): B10SosFrame? {
+        // Make UUID optional - can be passed empty or null
+        val uuidToUse = when {
+            serviceUuid == null -> ""
+            !serviceUuid.isNullOrBlank() -> parseShortUuid(serviceUuid) ?: ""
+            else -> ""
+        }
+
         if (serviceData.size !in 18..19) {
             return null
         }
 
-        val shortUuid = parseShortUuid(serviceUuid) ?: return null
+        val shortUuid = uuidToUse.ifBlank { parseShortUuid("a5fd") }
 
         // Per Dart spec: UUID is FD A5 followed by serviceData bytes 0-13 (total 16 bytes)
         // Major and minor are at serviceData[14-17]

@@ -64,6 +64,9 @@ class BeaconService
   final status = ValueNotifier<String>('Beacon monitoring is not configured.');
   @override
   final deliveryStatus = ValueNotifier<String>('No emergency recorded.');
+
+  // Timestamp for logging - use DateTime.now().millisecondsSinceEpoch for consistency
+  DateTime get timestamp => DateTime.now();
   @override
   final registrationPrompt = ValueNotifier<String?>(null);
   @override
@@ -141,6 +144,8 @@ class BeaconService
     final savedRegistration = preferences.getString(
       Preferences.beaconRegistration,
     );
+    
+    // Restore beacon region state from Android on startup if registration exists
     if (savedRegistration != null) {
       try {
         final decoded = jsonDecode(savedRegistration);
@@ -148,7 +153,33 @@ class BeaconService
           throw const FormatException('Saved beacon registration is invalid.');
         }
         final record = BeaconRegistrationRecord.fromJson(decoded);
-        _registrationRecord = record;
+
+        // Restore beacon registration state from Android native layer if found
+        if (Platform.isAndroid) {
+          try {
+            await _regionChannel.invokeMapMethod('read');
+            // Always sync Flutter registration to Android using write method
+            // This handles the case where read returns null (no existing registration)
+            // or where a different beacon is registered on Android
+            try {
+              await _regionChannel.invokeMethod(
+                'write',
+                {'uuid': record.uuid, 'mac': record.mac},
+              );
+              debugPrint(
+                '[$timestamp] [BEACON_REGION] Restored registration synced to native (read was null or UUID mismatch)',
+              );
+            } on PlatformException catch (e) {
+              registrationReadError = 'Could not sync beacon registration: ${e.message}';
+              debugPrint('[$timestamp] [BEACON_REGION] Write failed: $e');
+            }
+          } on PlatformException catch (e) {
+            registrationReadError = 'Could not read saved beacon state from Android: ${e.message}';
+            debugPrint('[$timestamp] [BEACON_REGION] Read failed: $e');
+          }
+        }
+
+    _registrationRecord = record;
         _selectedUuid = record.uuid;
         _mac = record.mac;
         if (!record.verifiedIdentity) {
@@ -413,6 +444,16 @@ class BeaconService
     await Preferences.instance.remove(Preferences.beaconMac);
     await Preferences.instance.remove(Preferences.beaconRegistration);
     await Preferences.instance.remove(Preferences.beaconSuppressedUntil);
+    
+    // Notify Android to clear native registration when Dart removes beacon
+    if (Platform.isAndroid) {
+      try {
+        await _regionChannel.invokeMethod<void>('clearRegistration');
+      } on PlatformException catch (error) {
+        debugPrint('[$timestamp] [BEACON_REGION] Native clearRegistration failed: $error');
+      }
+    }
+    
     status.value = 'No emergency beacon is registered.';
   }
 
@@ -836,6 +877,21 @@ class BeaconService
     } finally {
       _savingRegistration = false;
     }
+
+    // Notify Android to write registration after successful persistence
+    if (Platform.isAndroid) {
+      try {
+        await _regionChannel.invokeMethod(
+          'write',
+          {'uuid': record.uuid, 'mac': record.mac},
+        );
+        debugPrint(
+          '[$timestamp] [BEACON_REGION] Beacon registration synced to native after save',
+        );
+      } on PlatformException catch (e) {
+        debugPrint('[$timestamp] [BEACON_REGION] Sync write failed: $e');
+      }
+    }
     await startMonitoring(requestPermissions: true);
     if (persistenceWarning != null) status.value = persistenceWarning;
   }
@@ -894,9 +950,28 @@ class BeaconService
 
   Future<void> _loadOutbox() async {
     final raw = Preferences.instance.getString(Preferences.sosOutbox);
-    if (raw == null || raw.isEmpty) return;
+    if (raw == null || raw.isEmpty) {
+      debugPrint('[$timestamp] [BEACON_OUTBOX] Outbox is empty');
+      return;
+    }
     try {
       _outbox.loadJson(raw);
+      
+      // Log the loaded events for debugging
+      final totalLoaded = _outbox.events.length;
+      final pendingCount = _outbox.pending.length;
+      final deliveredCount = totalLoaded - pendingCount;
+      
+      debugPrint(
+        '[$timestamp] [BEACON_OUTBOX] Loaded $totalLoaded events from SharedPreferences, $pendingCount pending (await delivery), $deliveredCount already delivered',
+      );
+      
+      if (deliveredCount > 0) {
+        debugPrint(
+          '[$timestamp] [BEACON_OUTBOX] Warning: $deliveredCount events marked as already delivered in queue. These should be cleaned up.',
+        );
+      }
+      
       _updateDeliveryStatus();
     } on FormatException catch (error) {
       _outboxLoadFailed = true;

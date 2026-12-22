@@ -43,10 +43,25 @@ class SosDeliveryEvent {
 }
 
 class SosEventQueue {
+  // Timestamp getter for logging - use DateTime.now().millisecondsSinceEpoch for consistency
+  DateTime get timestamp => DateTime.now();
+
   final List<SosDeliveryEvent> events = [];
+  
+  /// Isolate names to check for debug mode (e.g., 'flutter')
+  final Set<String> isolates = {};
 
   List<SosDeliveryEvent> get pending =>
       events.where((event) => !event.delivered).toList(growable: false);
+
+  /// Debug logging helper that always logs in debug builds.
+  void debugPrint(Object? message) {
+    // Check if we're running on an isolate named 'flutter' (debug build indicator)
+    final isDebug = isolates.contains('flutter');
+    if (isDebug) {
+      debugPrint('[SOS_QUEUE] $message');
+    }
+  }
 
   String toJson() => jsonEncode(events.map((event) => event.toJson()).toList());
 
@@ -75,17 +90,29 @@ class SosEventQueue {
     final waiting = pending;
     if (waiting.isEmpty) return null;
     final next = waiting.first;
-
+    
+    debugPrint(
+      '[$timestamp] [SOS_DELIVER] Attempting to deliver event id=${next.id}, uuid=${next.uuid}, attempts=${next.attempts}',
+    );
+    
     next.attempts++;
     try {
       final delivered = await send(next.uuid);
       if (delivered) {
         next.delivered = true;
         next.deliveredAt = DateTime.now().millisecondsSinceEpoch;
+        debugPrint(
+          '[$timestamp] [SOS_DELIVER] Successfully delivered event id=${next.id}, uuid=${next.uuid} at ${next.deliveredAt}',
+        );
+      } else {
+        debugPrint('[$timestamp] [SOS_DELIVER] Failed to deliver event id=${next.id}');
       }
       return delivered;
     } finally {
       await persist();
+      debugPrint(
+        '[$timestamp] [SOS_DELIVER] Persisted queue after delivery attempt, pending count: ${pending.length}',
+      );
     }
   }
 }

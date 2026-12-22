@@ -9,8 +9,12 @@ plugins {
     // END: FlutterFire Configuration
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+    
+    // KSP plugin for generating BuildConfig, BuildConfig with buildconfig annotations
+    id("com.google.devtools.ksp") version "1.9.20-1.0.13"
 }
 
+// Configure the keystore properties for release builds
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("../../environment/key.properties")
 if (keystorePropertiesFile.exists()) {
