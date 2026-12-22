@@ -46,9 +46,8 @@ class MainActivity : FlutterActivity() {
             return
         }
 
-        // Validate MAC address format (colon-separated, lowercase hex)
-        val macPattern = Regex("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-        if (!macPattern.matches(macStr)) {
+        val registration = BeaconRegistration.create(uuidStr, macStr)
+        if (registration == null) {
             result.error("INVALID_MAC", "MAC '$macStr' does not match expected format (e.g., 00:11:22:33:44:55)", null)
             return
         }
@@ -57,14 +56,14 @@ class MainActivity : FlutterActivity() {
         val context = this.applicationContext
         val prefs = context.getSharedPreferences("beacon_region", Activity.MODE_PRIVATE)
         
-        val registrationJson = """{"uuid":"$uuidStr","mac":"$macStr"}"""
+        val registrationJson = registration.toJson()
         
         try {
-            prefs.edit()
-                .putString("registered_beacon_uuid", uuidStr)
-                .putString("registered_beacon_mac", macStr)
-                .putString("registered_beacon_json", registrationJson)
-                .apply()
+            val editor = prefs.edit()
+            registration.toPreferenceValues().forEach { (key, value) ->
+                editor.putString(key, value)
+            }
+            editor.apply()
             
             // Restore scanner state if debug build (no-op for release)
             BackgroundB10Scanner.restore(context.applicationContext, registrationJson)
@@ -80,15 +79,7 @@ class MainActivity : FlutterActivity() {
         val prefs = context.getSharedPreferences("beacon_region", Activity.MODE_PRIVATE)
 
         try {
-            val registeredUuid = prefs.getString("registered_beacon_uuid", null)
-            val registeredMac = prefs.getString("registered_beacon_mac", null)
-
-            if (!registeredUuid.isNullOrEmpty() && !registeredMac.isNullOrEmpty()) {
-                val registrationJson = """{"uuid":"${registeredUuid}","mac":"${registeredMac}"}"""
-                result.success(registrationJson)
-            } else {
-                result.success(null) // No registered beacon exists
-            }
+            result.success(BeaconRegistration.read { key -> prefs.getString(key, null) })
         } catch (e: Exception) {
             result.error("READ_FAILED", "Failed to read registration: ${e.message}", null)
         }
