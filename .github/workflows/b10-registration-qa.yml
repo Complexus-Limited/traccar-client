@@ -90,11 +90,11 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const marker = `B10-QA-BLOCKER-RUN-${context.runId}`;
+            const marker = 'B10-QA-BLOCKER-RUN-' + context.runId;
             const {data: comments} = await github.rest.issues.listComments({owner: context.repo.owner, repo: context.repo.repo, issue_number: 4, per_page: 100});
             if (comments.some(c => c.body?.includes(marker))) return;
             const log = process.env.KOTLIN_LOG_B64 ? Buffer.from(process.env.KOTLIN_LOG_B64, 'base64').toString('utf8') : '';
-            const details = log ? `\n\nKotlin job output (last 45 lines):\n\`\`\`text\n${log.replace(/\`\`\`/g, '[code fence]')}\n\`\`\`` : '\n\nKotlin job output unavailable; inspect job logs.';
-            const runUrl = `https://<scrubbed-url-domain>/$%7Bcontext.repo.owner%7D/$%7Bcontext.repo.repo%7D/actions/runs/$%7Bcontext.runId%7D%60;
-            const body = `**B10 QA blocker: automated tests did not all pass**\n\n${marker}\n\n- PR: #5\n- Kotlin regression job: ${process.env.KOTLIN_RESULT}\n- Flutter/Android job: ${process.env.FLUTTER_RESULT}\n- Run: ${runUrl}${process.env.KOTLIN_RESULT === 'failure' ? details : ''}\n\nNo application changes or merge are authorised by this notification. Aaron's approval is required for further changes or physical-device testing.`;
+            const details = log ? '\n\nKotlin job output (last 45 lines):\n~~~text\n' + log.replace(/~~~/g, '[fence]') + '\n~~~' : '\n\nKotlin job output unavailable; inspect job logs.';
+            const runUrl = 'https://<scrubbed-url-domain>' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId;
+            const body = '**B10 QA blocker: automated tests did not all pass**\n\n' + marker + '\n\n- PR: #5\n- Kotlin regression job: ' + process.env.KOTLIN_RESULT + '\n- Flutter/Android job: ' + process.env.FLUTTER_RESULT + '\n- Run: ' + runUrl + (process.env.KOTLIN_RESULT === 'failure' ? details : '') + '\n\nNo application changes or merge are authorised by this notification. Aaron approval is required for further changes or physical-device testing.';
             await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: 4, body});
