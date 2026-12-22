@@ -22,30 +22,41 @@ jobs:
       failure_log_b64: ${{ steps.kotlin.outputs.failure_log_b64 }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install and execute Kotlin registration tests with diagnostics
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Execute three Kotlin registration tests through Gradle
         id: kotlin
         shell: bash
         run: |
+          cat > "$RUNNER_TEMP/b10-tests.init.gradle" <<'GROOVY'
+          gradle.beforeProject { project ->
+            if (project.path == ':app') {
+              project.afterEvaluate {
+                project.tasks.register('runBeaconRegistrationMain', JavaExec) {
+                  dependsOn(project.tasks.named('testDebugUnitTest'))
+                  classpath = project.tasks.named('testDebugUnitTest').get().classpath
+                  mainClass = 'org.traccar.client.BeaconRegistrationTest'
+                }
+              }
+            }
+          }
+          GROOVY
           log="$RUNNER_TEMP/b10-kotlin.log"
           set +e
-          bash -euo pipefail > "$log" 2>&1 <<'SCRIPT'
-          release_host=github.com
-          curl --fail --location --retry 3 --output /tmp/kotlin-compiler.zip "<scrubbed-url-domain>"
-          unzip -q /tmp/kotlin-compiler.zip -d "$RUNNER_TEMP/kotlin"
-          mkdir -p "$RUNNER_TEMP/b10-classes"
-          "$RUNNER_TEMP/kotlin/kotlinc/bin/kotlinc" \
-            android/app/src/main/kotlin/org/traccar/client/BeaconRegistration.kt \
-            android/app/src/test/kotlin/org/traccar/client/BeaconRegistrationTest.kt \
-            -d "$RUNNER_TEMP/b10-classes"
-          "$RUNNER_TEMP/kotlin/kotlinc/bin/kotlin" -classpath "$RUNNER_TEMP/b10-classes" org.traccar.client.BeaconRegistrationTest
-          SCRIPT
+          gradle -p android -I "$RUNNER_TEMP/b10-tests.init.gradle" :app:runBeaconRegistrationMain --stacktrace > "$log" 2>&1
           result=$?
-          cat "$log"
+          tail -n 100 "$log"
           if [ "$result" -ne 0 ]; then
             echo "failure_log_b64=$(tail -n 45 "$log" | base64 -w0)" >> "$GITHUB_OUTPUT"
           fi
@@ -57,13 +68,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
