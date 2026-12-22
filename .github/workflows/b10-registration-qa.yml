@@ -1,0 +1,143 @@
+name: B10 Registration QA
+
+on:
+  push:
+    branches:
+      - copilot/restore-android-background-detection-again
+  pull_request:
+    branches:
+      - complexus-b10-clean
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  registration-unit:
+    name: Kotlin registration regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      failure_log_b64: ${{ steps.kotlin.outputs.failure_log_b64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Execute three Kotlin registration tests through Gradle
+        id: kotlin
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/b10-tests.init.gradle" <<'GROOVY'
+          gradle.beforeProject { project ->
+            if (project.path == ':app') {
+              project.afterEvaluate {
+                project.tasks.register('runBeaconRegistrationMain', JavaExec) {
+                  dependsOn(project.tasks.named('compileDebugUnitTestKotlin'))
+                  classpath = project.tasks.named('testDebugUnitTest').get().classpath
+                  mainClass = 'org.traccar.client.BeaconRegistrationTest'
+                }
+              }
+            }
+          }
+          GROOVY
+          log="$RUNNER_TEMP/b10-kotlin.log"
+          set +e
+          for attempt in 1 2; do
+            echo "Gradle attempt $attempt of 2" > "$log"
+            gradle -p android -I "$RUNNER_TEMP/b10-tests.init.gradle" :app:runBeaconRegistrationMain --stacktrace >> "$log" 2>&1
+            result=$?
+            if [ "$result" -eq 0 ]; then
+              if grep -Fxq 'All 3 beacon registration tests passed' "$log"; then
+                echo 'Verified exact three-test success marker.'
+                break
+              fi
+              echo 'ERROR: Expected three-test success marker not found' | tee -a "$log"
+              result=1
+              break
+            fi
+            if [ "$attempt" -eq 1 ] && grep -Eiq 'Could not resolve|Could not get resource|Could not GET|Could not HEAD' "$log" && grep -Eiq 'Read timed out|Connection reset|Connection timed out|Connect timed out|Temporary failure in name resolution|UnknownHostException|SocketTimeoutException|HTTP (429|500|502|503|504)|status code (429|500|502|503|504)|Repository .* disabled due to earlier error|Could not get resource' "$log"; then
+              echo 'Transient dependency-resolution failure detected; retrying once after 15 seconds.'
+              sleep 15
+            else
+              echo 'Non-transient failure or retry exhausted; not retrying.'
+              break
+            fi
+          done
+          tail -n 80 "$log"
+          if [ "$result" -ne 0 ]; then
+            python3 - "$log" "$RUNNER_TEMP/b10-summary.txt" <<'PY'
+          import re, sys
+          lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+          patterns = [r'^FAILURE:', r'^\* What went wrong:', r'^Execution failed for task', r'^> (?:Could not|Compilation|A failure|No tests|There were)', r'^\* Exception is:', r'^Caused by:', r'^e: ', r'^error: ', r'^Exception in thread', r'^ERROR:']
+          hits = [i for i, line in enumerate(lines) if any(re.search(p, line) for p in patterns)]
+          selected = set()
+          for i in hits[:8]:
+              selected.update(range(max(0, i - 2), min(len(lines), i + 9)))
+          if not selected:
+              selected.update(range(max(0, len(lines) - 35), len(lines)))
+          output = '\n'.join(f'{i+1}: {lines[i]}' for i in sorted(selected))
+          open(sys.argv[2], 'w', encoding='utf-8').write(output[:9000])
+          print(output[:9000])
+          PY
+            echo "failure_log_b64=$(base64 -w0 "$RUNNER_TEMP/b10-summary.txt")" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$result"
+
+  flutter-android:
+    name: Flutter analysis, tests and debug Android build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter dependencies
+        run: flutter pub get
+      - name: Flutter static analysis
+        run: flutter analyze
+      - name: Flutter tests
+        run: flutter test
+      - name: Android debug APK build
+        run: flutter build apk --debug
+
+  notify-blocker:
+    name: Notify Issue 4 if QA blocked
+    runs-on: ubuntu-latest
+    needs: [registration-unit, flutter-android]
+    if: ${{ always() && (needs.registration-unit.result != 'success' || needs.flutter-android.result != 'success') }}
+    steps:
+      - name: Post QA failure to Teams-notified Issue 4
+        uses: actions/github-script@v7
+        env:
+          KOTLIN_LOG_B64: ${{ needs.registration-unit.outputs.failure_log_b64 }}
+          KOTLIN_RESULT: ${{ needs.registration-unit.result }}
+          FLUTTER_RESULT: ${{ needs.flutter-android.result }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const marker = 'B10-QA-BLOCKER-RUN-' + context.runId;
+            const {data: comments} = await github.rest.issues.listComments({owner: context.repo.owner, repo: context.repo.repo, issue_number: 4, per_page: 100});
+            if (comments.some(c => c.body?.includes(marker))) return;
+            const log = process.env.KOTLIN_LOG_B64 ? Buffer.from(process.env.KOTLIN_LOG_B64, 'base64').toString('utf8') : '';
+            const details = log ? '\n\nGradle failure diagnostics:\n~~~text\n' + log.replace(/~~~/g, '[fence]') + '\n~~~' : '\n\nGradle diagnostics unavailable; inspect job logs.';
+            const runUrl = 'https://' + 'github.com/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId;
+            const body = '**B10 QA blocker: automated tests did not all pass**\n\n' + marker + '\n\n- PR: #5\n- Kotlin regression job: ' + process.env.KOTLIN_RESULT + '\n- Flutter/Android job: ' + process.env.FLUTTER_RESULT + '\n- Run: ' + runUrl + (process.env.KOTLIN_RESULT === 'failure' ? details : '') + '\n\nNo application changes or merge are authorised by this notification. Aaron approval is required for further changes or physical-device testing.';
+            await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: 4, body});
