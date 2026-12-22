@@ -44,7 +44,7 @@ jobs:
             if (project.path == ':app') {
               project.afterEvaluate {
                 project.tasks.register('runBeaconRegistrationMain', JavaExec) {
-                  dependsOn(project.tasks.named('testDebugUnitTest'))
+                  dependsOn(project.tasks.named('compileDebugUnitTestKotlin'))
                   classpath = project.tasks.named('testDebugUnitTest').get().classpath
                   mainClass = 'org.traccar.client.BeaconRegistrationTest'
                 }
@@ -57,11 +57,15 @@ jobs:
           gradle -p android -I "$RUNNER_TEMP/b10-tests.init.gradle" :app:runBeaconRegistrationMain --stacktrace > "$log" 2>&1
           result=$?
           tail -n 80 "$log"
+          if [ "$result" -eq 0 ] && ! grep -Fq 'All 3 beacon registration tests passed' "$log"; then
+            echo 'ERROR: Expected three-test success marker not found' | tee -a "$log"
+            result=1
+          fi
           if [ "$result" -ne 0 ]; then
             python3 - "$log" "$RUNNER_TEMP/b10-summary.txt" <<'PY'
           import re, sys
           lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
-          patterns = [r'^FAILURE:', r'^\* What went wrong:', r'^Execution failed for task', r'^> (?:Could not|Compilation|A failure|No tests|There were)', r'^\* Exception is:', r'^Caused by:', r'^e: ', r'^error: ', r'^Exception in thread']
+          patterns = [r'^FAILURE:', r'^\* What went wrong:', r'^Execution failed for task', r'^> (?:Could not|Compilation|A failure|No tests|There were)', r'^\* Exception is:', r'^Caused by:', r'^e: ', r'^error: ', r'^Exception in thread', r'^ERROR:']
           hits = [i for i, line in enumerate(lines) if any(re.search(p, line) for p in patterns)]
           selected = set()
           for i in hits[:8]:
