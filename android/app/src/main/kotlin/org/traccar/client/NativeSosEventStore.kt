@@ -18,7 +18,7 @@ data class NativeSosEvent(
 
 class NativeSosEventStore(
     private val file: File,
-    private val duplicateWindowMillis: Long = 120_000
+    private val duplicateWindowMillis: Long = 45_000
 ) {
     fun record(mac: String, uuid: String, rawData: String, timestamp: Long): NativeSosEvent? =
         synchronized(lock) {

@@ -14,6 +14,7 @@ import 'ble_diagnostic_pseudonyms.dart';
 import 'beacon_discovery.dart';
 import 'beacon_status.dart';
 import 'ibeacon.dart';
+import 'native_sos_handoff.dart';
 import 'sos_event_queue.dart';
 
 void _logBleDebug(String message) {
@@ -201,6 +202,17 @@ class BeaconService
       _mac = IBeaconFrame.normalizeMac(
         preferences.getString(Preferences.beaconMac) ?? '',
       );
+      if (Platform.isAndroid && _selectedUuid != null && _mac != null) {
+        try {
+          await _regionChannel.invokeMethod(
+            'write',
+            {'uuid': _selectedUuid, 'mac': _mac},
+          );
+        } on PlatformException catch (error) {
+          registrationReadError =
+              'Could not sync beacon registration to Android: ${error.message}';
+        }
+      }
     }
     selectedBeacon.value = _selectedUuid;
     final lastEvent = preferences.getInt(Preferences.lastSosEventAt);
@@ -265,30 +277,32 @@ class BeaconService
     if (uuid is! String || timestamp is! int) return;
     final eventId = event['id'];
     if (Platform.isAndroid) {
-      final advertisedMac = event['mac'];
-      if (advertisedMac is! String) return;
-      final normalizedUuid = IBeaconFrame.normalizeUuid(uuid);
-      final normalizedMac = IBeaconFrame.normalizeMac(advertisedMac);
-      if (normalizedUuid == null ||
-          normalizedUuid != _selectedUuid ||
-          normalizedMac == null ||
-          normalizedMac != _registrationRecord?.mac) {
+      if (!matchesRegisteredNativeSos(
+        eventUuid: uuid,
+        eventMac: event['mac'] is String ? event['mac'] as String : null,
+        registeredUuid: _selectedUuid,
+        registeredMac: _mac,
+      )) {
         return;
       }
     }
-    final saved = await _onEmergencyAdvertisement(
-      uuid,
-      DateTime.fromMillisecondsSinceEpoch(timestamp),
-    );
-    if (saved) {
-      if (Platform.isAndroid && eventId is String) {
-        await _regionChannel.invokeMethod<bool>(
-          'acknowledgePendingSOS',
-          {'id': eventId},
-        );
-      } else if (Platform.isIOS) {
-        await _regionChannel.invokeMethod<void>('acknowledgePendingSOS');
-      }
+    final detectedAt = DateTime.fromMillisecondsSinceEpoch(timestamp);
+    if (Platform.isAndroid && eventId is String) {
+      await persistNativeSosBeforeAcknowledge(
+        persist: () => _onEmergencyAdvertisement(uuid, detectedAt),
+        acknowledge:
+            () => _regionChannel
+                .invokeMethod<bool>(
+                  'acknowledgePendingSOS',
+                  {'id': eventId},
+                )
+                .then((acknowledged) => acknowledged == true),
+      );
+      return;
+    }
+    final saved = await _onEmergencyAdvertisement(uuid, detectedAt);
+    if (saved && Platform.isIOS) {
+      await _regionChannel.invokeMethod<void>('acknowledgePendingSOS');
     }
   }
 

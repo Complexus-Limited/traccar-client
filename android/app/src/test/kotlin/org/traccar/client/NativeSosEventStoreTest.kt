@@ -46,20 +46,20 @@ object NativeSosEventStoreTest {
             val event = store.record("C3:00:00:9A:B1:A7", "UUID", "frame", 100_000)
                 ?: throw AssertionError("Expected the first SOS event")
             assert(store.acknowledge(event.id), "First event was not acknowledged")
-            val afterRestart = NativeSosEventStore(file).record(
+            val duringBurst = NativeSosEventStore(file).record(
                 "C3:00:00:9A:B1:A7",
                 "UUID",
                 "frame",
-                129_999
+                144_999
             )
-            assert(afterRestart == null, "Advertisement burst duplicate was persisted")
+            assert(duringBurst == null, "Advertisement burst duplicate was persisted")
             assert(NativeSosEventStore(file).pending().isEmpty(), "Duplicate recreated a pending event")
 
             val laterEvent = NativeSosEventStore(file).record(
                 "C3:00:00:9A:B1:A7",
                 "UUID",
                 "frame",
-                220_000
+                145_000
             )
             assert(laterEvent != null, "A later SOS press was suppressed")
         } finally {

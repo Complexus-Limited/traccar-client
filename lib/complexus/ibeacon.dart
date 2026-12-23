@@ -242,7 +242,7 @@ class SosEventGate {
   SosEventGate({
     this.suppressedUntil,
     this.lastAcceptedAt,
-    this.duplicateWindow = const Duration(minutes: 2),
+    this.duplicateWindow = const Duration(seconds: 45),
   });
 
   final Duration duplicateWindow;

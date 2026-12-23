@@ -50,6 +50,7 @@ object BackgroundB10Scanner {
         ) + uuid.replace("-", "").chunked(2).map { it.toInt(16).toByte() }
         val manufacturerMask = ByteArray(manufacturerPrefix.size) { 0xff.toByte() }
         val filter = ScanFilter.Builder()
+            .setDeviceAddress(mac)
             .setManufacturerData(APPLE_COMPANY_ID, manufacturerPrefix, manufacturerMask)
             .build()
         val settings = ScanSettings.Builder()

@@ -231,6 +231,24 @@ void main() {
       ),
       isFalse,
     );
+    expect(
+      gate.shouldAccept(
+        uuid: 'SOS',
+        selectedUuid: 'SOS',
+        registrationMode: false,
+        now: acceptedAt.add(const Duration(seconds: 44)),
+      ),
+      isFalse,
+    );
+    expect(
+      gate.shouldAccept(
+        uuid: 'SOS',
+        selectedUuid: 'SOS',
+        registrationMode: false,
+        now: acceptedAt.add(const Duration(seconds: 45)),
+      ),
+      isTrue,
+    );
   });
 
   test('failed SOS transmission remains queued until confirmed', () async {
