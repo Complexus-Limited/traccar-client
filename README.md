@@ -58,11 +58,18 @@ attached as custom attributes to the uploaded position. Confirm Traccar server a
 mapping and notification rules separately; an `alarm=sos` upload does not by itself
 guarantee a server notification.
 
-Android BLE monitoring is foreground-only and can be paused by the OS or app lifecycle.
+Android uses a manufacturer-filtered BLE `PendingIntent` scan for the registered
+iBeacon UUID, validates the advertised UUID and MAC, and durably queues SOS events
+before handing them to the app's existing retry queue. Pending events replay when
+the Flutter app starts or resumes. Android 10/11 also requires background location
+permission for locked-screen scan delivery; newer Android versions require Nearby
+Devices access. If Android terminates the app process, native events remain queued
+until the app can resume delivery. Locked-screen detection and delivery still need
+physical-device and server verification and are not an emergency-grade guarantee.
+
 iOS uses CoreLocation iBeacon region monitoring for the selected UUID, subject to
 Always Location authorization and Apple's background execution behavior. Neither
-platform has been validated on physical devices as part of this source change; this
-feature is not an emergency-grade monitoring guarantee.
+platform has been validated on physical devices as part of this source change.
 
 ### Physical-device validation checklist
 

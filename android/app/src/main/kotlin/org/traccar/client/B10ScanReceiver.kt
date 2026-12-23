@@ -1,83 +1,60 @@
 package org.traccar.client
 
-import android.Manifest
-import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.PowerManager
 import android.util.Log
-import android.view.inputmethod.InputMethodManager
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.*
 
-/**
- * Scan result receiver - handles broadcast intents from BackgroundB10Scanner.
- * Decodes SOS events and delivers them to Flutter or persists for native delivery.
- */
 class B10ScanReceiver : BroadcastReceiver() {
-
-    private val TAG = "B10ScanReceiver"
-    
-    // Platform channel name for communication with Flutter
-    private val CHANNEL_NAME = "traccar/b10_sos"
-    
     override fun onReceive(context: Context, intent: Intent) {
-        // Only handle scan result broadcasts from the scanner
-        if (intent.action != "org.traccar.client.B10Scanner.SCAN_RESULT") {
-            return
-        }
+        if (intent.action != "org.traccar.client.B10Scanner.PENDING_SCAN") return
 
-        try {
-            val mac = intent.getStringExtra("mac") ?: return
-            val uuid = intent.getStringExtra("uuid") ?: return
-            val rawData = intent.getStringExtra("rawData") ?: return
-            
-            Log.d(TAG, "Scan result received: MAC=$mac UUID=$uuid")
-            
-            // Always persist SOS events since we don't have Flutter engine access in receiver context
-            // Events will be delivered to Flutter by B10BootReceiver when app starts next
-            persistSOSEvent(context, mac, uuid, rawData)
+        val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
+        val registeredUuid = preferences.getString("registered_beacon_uuid", null)
+        val registeredMac = preferences.getString("registered_beacon_mac", null)
+        val store = NativeSosEventStore(File(context.filesDir, "b10_sos_events.txt"))
+        val results = scanResults(intent)
 
-        } catch (e: Exception) {
-            Log.e(TAG, "Error processing scan result: ${e.message}", e)
-        }
-    }
+        results.forEach { result ->
+            try {
+                val manufacturerData = result.scanRecord?.getManufacturerSpecificData(0x004c)
+                    ?: return@forEach
+                val frame = B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData)
+                    ?: return@forEach
+                val mac = result.device.address
+                if (!B10SosDecoder.matchesRegistration(frame, mac, registeredUuid, registeredMac)) {
+                    return@forEach
+                }
 
-    /**
-     * Build JSON payload matching Flutter's expected format.
-     */
-    private fun buildJson(mac: String, uuid: String, rawData: String): Map<String, Any> {
-        val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
-        return mapOf(
-            "mac" to mac,
-            "uuid" to uuid,
-            "rawData" to rawData,
-            "timestamp" to timestamp,
-            "type" to "sos"
-        )
-    }
-
-    /**
-     * Persist SOS event for native delivery when app is unlocked.
-     */
-    private fun persistSOSEvent(context: Context, mac: String, uuid: String, rawData: String) {
-        val sosEventsFile = File(context.getFilesDir(), "sos_events.txt")
-        
-        try {
-            synchronized(sosEventsFile) {
-                // Use a fixed timestamp placeholder since we can't reliably get the exact time during persistence
-                val eventLine = """[TIMESTAMP_PLACEHOLDER|${mac}|$uuid|$rawData]"""
-                val newContent = "${sosEventsFile.readText()}$eventLine\n"
-                sosEventsFile.writeText(newContent)
-                Log.d(TAG, "Persisted SOS event to file")
+                val normalizedMac = B10SosDecoder.normalizeMac(mac) ?: return@forEach
+                val event = store.record(
+                    mac = normalizedMac,
+                    uuid = frame.uuid,
+                    rawData = manufacturerData.toHex(),
+                    timestamp = System.currentTimeMillis()
+                )
+                if (event != null) {
+                    Log.i(TAG, "Persisted registered B10 SOS event ${event.id}")
+                }
+                MainActivity.notifyPendingSos(store.pending())
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not persist or hand off B10 SOS event", error)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to write SOS event to file: ${e.message}", e)
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun scanResults(intent: Intent): List<ScanResult> =
+        intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
+            ?: emptyList()
 
+    private fun ByteArray.toHex(): String =
+        joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    private companion object {
+        const val TAG = "B10ScanReceiver"
+    }
 }

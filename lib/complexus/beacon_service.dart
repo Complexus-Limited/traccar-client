@@ -223,13 +223,17 @@ class BeaconService
               ),
     );
 
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isAndroid) {
       _regionChannel.setMethodCallHandler(_handleNativeCall);
+    }
+    if (Platform.isIOS) {
       final pendingEvent = await _regionChannel
           .invokeMapMethod<Object?, Object?>('peekPendingSOS');
       if (pendingEvent != null) {
         await _handleNativeSOS(pendingEvent);
       }
+    } else if (Platform.isAndroid) {
+      await _replayNativeSosEvents();
     }
 
     await retryPendingEvents();
@@ -259,12 +263,45 @@ class BeaconService
     final uuid = event['uuid'];
     final timestamp = event['timestamp'];
     if (uuid is! String || timestamp is! int) return;
+    final eventId = event['id'];
+    if (Platform.isAndroid) {
+      final normalizedUuid = IBeaconFrame.normalizeUuid(uuid);
+      final normalizedMac = IBeaconFrame.normalizeMac(event['mac'] as String? ?? '');
+      if (normalizedUuid == null ||
+          normalizedUuid != _selectedUuid ||
+          normalizedMac == null ||
+          normalizedMac != _registrationRecord?.mac) {
+        return;
+      }
+    }
     final saved = await _onEmergencyAdvertisement(
       uuid,
       DateTime.fromMillisecondsSinceEpoch(timestamp),
     );
     if (saved) {
-      await _regionChannel.invokeMethod<void>('acknowledgePendingSOS');
+      if (Platform.isAndroid && eventId is String) {
+        await _regionChannel.invokeMethod<bool>(
+          'acknowledgePendingSOS',
+          {'id': eventId},
+        );
+      } else if (Platform.isIOS) {
+        await _regionChannel.invokeMethod<void>('acknowledgePendingSOS');
+      }
+    }
+  }
+
+  Future<void> _replayNativeSosEvents() async {
+    try {
+      final events = await _regionChannel.invokeListMethod<Object?>(
+        'peekPendingSOS',
+      );
+      for (final event in events ?? const <Object?>[]) {
+        if (event is Map) {
+          await _handleNativeSOS(Map<Object?, Object?>.from(event));
+        }
+      }
+    } on PlatformException catch (error) {
+      debugPrint('[$timestamp] [BEACON_REGION] Pending Android SOS replay failed: $error');
     }
   }
 
@@ -497,6 +534,13 @@ class BeaconService
     )) {
       return;
     }
+    if (Platform.isAndroid) {
+      try {
+        await _regionChannel.invokeMethod<void>('restoreScan');
+      } on PlatformException catch (error) {
+        _logBleDebug('native background scanner could not be restored: $error');
+      }
+    }
     if (_ble.status == BleStatus.poweredOff) {
       status.value =
           'Bluetooth is turned off. Turn it on to monitor the beacon.';
@@ -509,6 +553,12 @@ class BeaconService
     status.value =
         'Monitoring while the app is open. Android may pause BLE scanning in the background.';
     _startBleScan();
+    if ((await _androidSdkInt()) <= 30 &&
+        (await _androidSdkInt()) >= 29 &&
+        !(await Permission.locationAlways.status).isGranted) {
+      status.value =
+          'Foreground monitoring is active. Allow Location all the time for Android background SOS detection.';
+    }
   }
 
   Future<bool> _ensurePermissions({
@@ -525,10 +575,21 @@ class BeaconService
       }
       final scan = await Permission.bluetoothScan.status;
       final connect = await Permission.bluetoothConnect.status;
-      if (!scan.isGranted || !connect.isGranted) {
+      final foregroundLocation = await Permission.locationWhenInUse.status;
+      final sdkInt = await _androidSdkInt();
+      final needsLocationPermission = sdkInt <= 30;
+      if (!scan.isGranted ||
+          !connect.isGranted ||
+          (needsLocationPermission && !foregroundLocation.isGranted)) {
         status.value =
-            'Allow Nearby Devices access to scan for your B10 beacon. Check app permissions in Settings if it was denied.';
+            'Allow Nearby Devices and Location access to scan for your B10 beacon. Check app permissions in Settings if denied.';
         return false;
+      }
+      if (sdkInt >= 29 && request) {
+        final backgroundLocation = await Permission.locationAlways.status;
+        if (!backgroundLocation.isGranted) {
+          await Permission.locationAlways.request();
+        }
       }
       return true;
     }
@@ -1054,6 +1115,7 @@ class BeaconService
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (Platform.isAndroid) unawaited(_replayNativeSosEvents());
       unawaited(retryPendingEvents());
       if (_registrationMode) {
         unawaited(startRegistrationScan(reset: false));
@@ -1064,8 +1126,18 @@ class BeaconService
       unawaited(_stopScan());
       if (_monitorDesired) {
         status.value =
-            'BLE scanning is paused while this app is in the background on Android.';
+            'Foreground BLE scanning is paused; Android’s registered background scan remains enabled when permissions allow.';
       }
+    }
+  }
+
+  Future<int> _androidSdkInt() async {
+    if (!Platform.isAndroid) return 0;
+    try {
+      final value = await _regionChannel.invokeMethod<int>('androidSdkInt');
+      return value ?? 0;
+    } on PlatformException {
+      return 0;
     }
   }
 }
