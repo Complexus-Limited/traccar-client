@@ -29,8 +29,7 @@ class MainActivity : FlutterActivity() {
                 "read" -> handleRegistrationRead(result)
                 "clearRegistration" -> handleRegistrationClear(call, result)
                 "restoreScan" -> {
-                    BackgroundB10Scanner.restore(applicationContext)
-                    result.success(null)
+                    result.success(BackgroundB10Scanner.restore(applicationContext))
                 }
                 "androidSdkInt" -> result.success(Build.VERSION.SDK_INT)
                 "peekPendingSOS" -> handlePendingSosRead(result)
@@ -105,7 +104,9 @@ class MainActivity : FlutterActivity() {
 
     private fun handlePendingSosRead(result: MethodChannel.Result) {
         try {
-            val events = NativeSosEventStore(File(filesDir, "b10_sos_events.txt"))
+            val events = NativeSosEventStore(
+                File(filesDir, B10SosDeliveryWorker.OUTBOX_FILE)
+            )
                 .pending()
                 .map { it.toChannelMap() }
             result.success(events)
@@ -121,7 +122,9 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            val acknowledged = NativeSosEventStore(File(filesDir, "b10_sos_events.txt"))
+            val acknowledged = NativeSosEventStore(
+                File(filesDir, B10SosDeliveryWorker.OUTBOX_FILE)
+            )
                 .acknowledge(id)
             result.success(acknowledged)
         } catch (error: Exception) {
@@ -147,7 +150,8 @@ class MainActivity : FlutterActivity() {
         "timestamp" to timestamp,
         "mac" to mac,
         "rawData" to rawData,
-        "type" to "sos"
+        "type" to "sos",
+        "delivered" to delivered
     )
 
     companion object {
@@ -156,21 +160,22 @@ class MainActivity : FlutterActivity() {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         fun notifyPendingSos(events: List<NativeSosEvent>) {
+            notifySosEvents("sosDetected", events)
+        }
+
+        fun notifySosDelivered(event: NativeSosEvent) {
+            notifySosEvents("sosDelivered", listOf(event))
+        }
+
+        private fun notifySosEvents(method: String, events: List<NativeSosEvent>) {
             if (events.isEmpty()) return
             mainHandler.post {
                 val channel = pendingSosChannel ?: return@post
                 events.forEach { event ->
                     try {
                         channel.invokeMethod(
-                            "sosDetected",
-                            mapOf(
-                                "id" to event.id,
-                                "uuid" to event.uuid,
-                                "timestamp" to event.timestamp,
-                                "mac" to event.mac,
-                                "rawData" to event.rawData,
-                                "type" to "sos"
-                            )
+                            method,
+                            event.toChannelMap()
                         )
                     } catch (error: RuntimeException) {
                         Log.w("MainActivity", "SOS notification deferred until replay", error)
@@ -178,5 +183,15 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+
+        private fun NativeSosEvent.toChannelMap(): Map<String, Any> = mapOf(
+            "id" to id,
+            "uuid" to uuid,
+            "timestamp" to timestamp,
+            "mac" to mac,
+            "rawData" to rawData,
+            "type" to "sos",
+            "delivered" to delivered
+        )
     }
 }

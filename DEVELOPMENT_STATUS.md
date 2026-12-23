@@ -39,7 +39,7 @@ Build emitted non-fatal notices that Flutter will soon require newer Gradle, And
 - B10 INFO and ACC frames use service data key `ffe1`, marker `A1`, and frame types `08` and `03`. The parser identifies the MAC from the expected reversed-byte positions.
 - SOS payloads are parsed from service data key `a5fd`. UUID, major, minor, and optional transmit-power fields are decoded and normalized.
 - Registration requires matching the selected MAC to a verified BLE peripheral before accepting its SOS UUID. The SOS queue and Traccar SOS alarm path remain implemented.
-- Android now restores a native low-power BLE `PendingIntent` scan for the registered Apple iBeacon UUID and MAC. Only matching `0x004C` / `02 15` manufacturer frames are persisted to the native outbox; Flutter imports and acknowledges events after saving them to its delivery queue. Duplicate suppression covers the 30-second SOS advertisement burst.
+- Android restores a native low-power BLE `PendingIntent` scan for the registered Apple iBeacon UUID and MAC. Matching `0x004C` / `02 15` manufacturer frames are durably stored and submitted to unique expedited WorkManager delivery constrained to network availability. The worker uses the existing Traccar SDK, configuration, client ID and `alarm=sos` request, retains failures for retry, and marks delivery only after an HTTP-success response. Flutter imports the event without sending a duplicate alarm and acknowledges it after worker success. Duplicate suppression covers the SOS advertisement burst.
 - Unit/widget tests cover B10 frame parsing, identity verification, SOS suppression/queue behavior, registration UI flows, and the new status panel.
 - **Physical verification:** prior user/device reports say B10 discovery, MAC selection, SOS UUID registration, and foreground SOS detection worked on a Samsung Galaxy S23 Ultra. They were not repeated during the latest UI/status work. Do not treat this as current end-to-end verification.
 
@@ -59,10 +59,10 @@ Build emitted non-fatal notices that Flutter will soon require newer Gradle, And
 ## Incomplete or unverified work
 
 1. **Requested help image:** `assets/images/b10-back-help.png` is absent from both this repository and the local reference project. The current help popup still uses `assets/images/b10-back-guide.png`; the requested replacement and final image-fit/light-dark review remain blocked until the actual image is supplied. Do not invent a replacement or MAC address.
-2. **Android locked-screen SOS:** native filtered `BluetoothLeScanner` `PendingIntent` scanning and durable event handoff are implemented. The scanner validates registered UUID and MAC, and the native outbox remains pending until Flutter confirms durable import. Locked-screen capture and Traccar delivery still require physical-device validation; process restart recovery is covered by native store tests.
-3. **Android lifecycle limits:** Android 8+ uses the background `PendingIntent` scan; older versions use an in-process callback and cannot guarantee delivery after process death. When Flutter is unavailable, native events remain queued for startup/resume replay. No separate BLE foreground service or native Traccar upload path is implemented.
+2. **Android locked-screen SOS:** native filtered `BluetoothLeScanner` `PendingIntent` scanning, durable outbox, and expedited WorkManager upload using the existing Traccar SDK are implemented. The worker needs the SDK's location permissions and network and is subject to Android/OEM scheduling; the 10-second target is not guaranteed. No locked-screen phone test or live-server receipt has been performed.
+3. **Android lifecycle limits:** Android 8+ uses the background `PendingIntent` scan and WorkManager; older versions use an in-process scan callback and cannot detect after process death. WorkManager can retry offline or failed uploads, but duplicates are possible if the server accepts an upload and the process dies before local success is persisted. The SDK reports HTTP success, not confirmation of downstream Traccar alarm processing.
 4. **iOS background SOS:** native `CLBeaconRegion` monitoring is implemented for a registered iBeacon UUID and stores a pending event in `UserDefaults`. It depends on CoreLocation authorization/background behavior. CoreLocation region monitoring does not decode arbitrary `a5fd` service data; verify the B10's actual iOS advertisement before claiming compatibility. If SOS is only custom service data, native CoreBluetooth background-central scanning and state restoration need separate investigation and device tests.
-5. **Offline delivery:** the Dart SOS queue persists events before sending and retries from the running app; Android native events are acknowledged only after durable queue import. Live locked-screen network delivery still depends on the running app/Traccar SDK and has not been verified on hardware or against a live server.
+5. **Offline delivery:** Android WorkManager waits for connectivity and retries retained native events. Dart imports native events for durable recovery/status but does not independently send them, preventing simultaneous Dart/worker alarm uploads. Process/store tests exercise offline retention and successful retry; actual WorkManager scheduling and server behavior still need build/device validation.
 6. **Hardware and server testing:** latest main-screen telemetry, locked-screen/background detection, offline retries, live Traccar delivery, and iOS behavior still require controlled physical-device/server validation.
 7. **Release readiness:** latest APK is a debug build; release signing, store packaging, and production rollout have not been verified.
 
@@ -88,9 +88,9 @@ No installation was performed after this build. No source, permission, Firebase,
 
 ## Issue #6 implementation check (2026-12-23)
 
-- Native Kotlin decoder and event-store regression programs passed (4 tests each), including iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, and failed-write retention.
-- Flutter analysis/tests and Android debug/release builds were not run in this environment because the Flutter/Dart SDK is unavailable.
-- No locked-screen phone test or live Traccar delivery test was performed. These remain required QA checks; do not infer them from the unit tests.
+- Native Kotlin decoder and event-store/outbox regression programs passed (4 decoder and 6 store/delivery tests), including iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, offline retention/retry, timeout retention, and delivered-state persistence.
+- Flutter analysis/tests and Android debug/release builds were attempted but could not run: Flutter/Dart is unavailable, and Gradle configuration stops because `android/local.properties` (with `flutter.sdk`) is absent.
+- No WorkManager device execution, locked-screen phone test, or live Traccar delivery test was performed. These remain required QA checks; HTTP 2xx test semantics do not prove downstream alarm processing.
 
 ## Current uncommitted changes
 

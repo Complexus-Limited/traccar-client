@@ -8,9 +8,110 @@ object NativeSosEventStoreTest {
     fun main(args: Array<String>) {
         testPendingEventSurvivesRestartUntilAcknowledged()
         testBurstDuplicatesAreSuppressedAcrossAcknowledgementAndRestart()
+        testOfflineDeliverySurvivesRestartAndRetriesOnce()
+        testTimedOutDeliveryRemainsPending()
         testCorruptOutboxIsNotDiscarded()
         testFailedWriteDoesNotReturnAnEventForDelivery()
-        println("All 4 native SOS event store tests passed")
+        println("All 6 native SOS event store tests passed")
+    }
+
+    private fun testOfflineDeliverySurvivesRestartAndRetriesOnce() {
+        val directory = Files.createTempDirectory("b10-sos-offline").toFile()
+        try {
+            val file = File(directory, "events.txt")
+            val firstStore = NativeSosEventStore(file)
+            val event = firstStore.record(
+                "C3:00:00:9A:B1:A7",
+                "UUID",
+                "frame",
+                100_000
+            ) ?: throw AssertionError("Expected the SOS event to be persisted")
+            assert(
+                !NativeSosOutboxDelivery.deliverPending(firstStore, { false }),
+                "Offline delivery unexpectedly succeeded"
+            )
+
+            val restartedStore = NativeSosEventStore(file)
+            assert(
+                restartedStore.pendingDelivery().single().id == event.id,
+                "Offline SOS was not retained across restart"
+            )
+            assert(
+                restartedStore.pending().single().id == event.id,
+                "Offline SOS was acknowledged before delivery"
+            )
+            assert(
+                restartedStore.record(
+                    "C3:00:00:9A:B1:A7",
+                    "UUID",
+                    "frame",
+                    129_999
+                ) == null,
+                "Repeated SOS advertisement created another event"
+            )
+            var uploads = 0
+            val notifications = mutableListOf<NativeSosEvent>()
+            assert(
+                NativeSosOutboxDelivery.deliverPending(
+                    restartedStore,
+                    {
+                        uploads++
+                        true
+                    },
+                    notifications::add
+                ),
+                "Retry after connectivity did not complete"
+            )
+            assert(uploads == 1, "Retry sent more than one upload")
+            assert(notifications.single().delivered, "Delivery was not marked after acceptance")
+            assert(
+                NativeSosEventStore(file).pendingDelivery().isEmpty(),
+                "Delivered SOS remained scheduled for upload"
+            )
+            assert(
+                NativeSosEventStore(file).pending().single().delivered,
+                "Delivered native event was not retained for Flutter import"
+            )
+            assert(
+                NativeSosOutboxDelivery.deliverPending(
+                    NativeSosEventStore(file),
+                    {
+                        uploads++
+                        true
+                    }
+                ) && uploads == 1,
+                "Already accepted SOS was uploaded again"
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun testTimedOutDeliveryRemainsPending() {
+        val directory = Files.createTempDirectory("b10-sos-timeout").toFile()
+        try {
+            val file = File(directory, "events.txt")
+            val store = NativeSosEventStore(file)
+            val event = store.record("C3:00:00:9A:B1:A7", "UUID", "frame", 100_000)
+                ?: throw AssertionError("Expected the SOS event to be persisted")
+            assert(
+                !NativeSosOutboxDelivery.deliverPending(store, send = {
+                    throw java.io.IOException("simulated upload timeout")
+                }),
+                "Timed out upload unexpectedly succeeded"
+            )
+            val afterRestart = NativeSosEventStore(file)
+            assert(
+                afterRestart.pendingDelivery().single().id == event.id,
+                "Timed out SOS was not retained for retry"
+            )
+            assert(
+                afterRestart.pending().single().id == event.id,
+                "Timed out SOS was acknowledged"
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     private fun testPendingEventSurvivesRestartUntilAcknowledged() {

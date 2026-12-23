@@ -13,7 +13,8 @@ data class NativeSosEvent(
     val mac: String,
     val uuid: String,
     val rawData: String,
-    val acknowledged: Boolean = false
+    val acknowledged: Boolean = false,
+    val delivered: Boolean = false
 )
 
 class NativeSosEventStore(
@@ -48,6 +49,20 @@ class NativeSosEventStore(
         readEvents().filterNot { it.acknowledged }
     }
 
+    fun pendingDelivery(): List<NativeSosEvent> = synchronized(lock) {
+        readEvents().filterNot { it.delivered }
+    }
+
+    fun markDelivered(id: String): Boolean = synchronized(lock) {
+        val events = readEvents()
+        val index = events.indexOfFirst { it.id == id && !it.delivered }
+        if (index < 0) return@synchronized false
+        writeEvents(events.toMutableList().also {
+            it[index] = it[index].copy(delivered = true)
+        })
+        true
+    }
+
     fun acknowledge(id: String): Boolean = synchronized(lock) {
         val events = readEvents()
         val index = events.indexOfFirst { it.id == id && !it.acknowledged }
@@ -62,7 +77,7 @@ class NativeSosEventStore(
         if (!file.exists()) return emptyList()
         return file.readLines(StandardCharsets.UTF_8).filter(String::isNotEmpty).map { line ->
             val fields = line.split('|')
-            if (fields.size != 6) throw IOException("Invalid native SOS outbox record")
+            if (fields.size !in 6..7) throw IOException("Invalid native SOS outbox record")
             NativeSosEvent(
                 id = decode(fields[0]),
                 timestamp = fields[1].toLong(),
@@ -73,7 +88,14 @@ class NativeSosEventStore(
                     "0" -> false
                     "1" -> true
                     else -> throw IOException("Invalid native SOS acknowledgement state")
-                }
+                },
+                delivered = fields.getOrNull(6)?.let {
+                    when (it) {
+                        "0" -> false
+                        "1" -> true
+                        else -> throw IOException("Invalid native SOS delivery state")
+                    }
+                } ?: false
             )
         }
     }
@@ -89,7 +111,8 @@ class NativeSosEventStore(
                 val text = events.joinToString(separator = "", postfix = "") { event ->
                     "${encode(event.id)}|${event.timestamp}|${encode(event.mac)}|" +
                         "${encode(event.uuid)}|${encode(event.rawData)}|" +
-                        "${if (event.acknowledged) 1 else 0}\n"
+                        "${if (event.acknowledged) 1 else 0}|" +
+                        "${if (event.delivered) 1 else 0}\n"
                 }
                 output.write(text.toByteArray(StandardCharsets.UTF_8))
                 output.fd.sync()

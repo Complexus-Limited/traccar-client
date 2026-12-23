@@ -23,25 +23,36 @@ object BackgroundB10Scanner {
     private var legacyScanner: BluetoothLeScanner? = null
     private var legacyCallback: ScanCallback? = null
 
-    fun restore(context: Context) {
+    fun restore(context: Context): Boolean {
         val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
         val uuid = B10SosDecoder.normalizeUuid(
             preferences.getString("registered_beacon_uuid", null)
-        ) ?: return
+        ) ?: return false
         val mac = B10SosDecoder.normalizeMac(
             preferences.getString("registered_beacon_mac", null)
-        ) ?: return
+        ) ?: return false
+
+        try {
+            if (NativeSosEventStore(
+                    java.io.File(context.filesDir, B10SosDeliveryWorker.OUTBOX_FILE)
+                ).pendingDelivery().isNotEmpty()
+            ) {
+                B10SosDeliveryWorker.enqueue(context)
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not schedule pending B10 SOS delivery", error)
+        }
 
         if (!hasScanPermissions(context)) {
             Log.w(TAG, "BLE scan permissions are unavailable")
-            return
+            return false
         }
 
         val scanner = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
             ?.adapter?.bluetoothLeScanner
         if (scanner == null) {
             Log.w(TAG, "Bluetooth LE scanner is unavailable")
-            return
+            return false
         }
 
         val manufacturerPrefix = byteArrayOf(
@@ -80,11 +91,13 @@ object BackgroundB10Scanner {
                 legacyCallback = callback
             }
             Log.i(TAG, "Registered iBeacon SOS background scan restored")
+            return true
         } catch (error: SecurityException) {
             Log.w(TAG, "BLE scan permission was revoked", error)
         } catch (error: IllegalStateException) {
             Log.e(TAG, "Could not restore BLE scan", error)
         }
+        return false
     }
 
     fun stop(context: Context) {
@@ -122,16 +135,18 @@ object BackgroundB10Scanner {
         )
 
     private fun hasScanPermissions(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+        val sdkInt = Build.VERSION.SDK_INT
+        return hasB10ScanPermissions(
+            sdkInt = sdkInt,
+            bluetoothScanGranted = sdkInt < Build.VERSION_CODES.S ||
+                context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED,
+            fineLocationGranted = context.checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED,
+            backgroundLocationGranted = sdkInt < Build.VERSION_CODES.Q ||
+                context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
-        }
-        val hasForegroundLocation = context.checkSelfPermission(
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasBackgroundLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-            context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        return hasForegroundLocation && hasBackgroundLocation
+        )
     }
 }

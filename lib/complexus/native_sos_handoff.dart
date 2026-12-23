@@ -25,9 +25,10 @@ bool matchesRegisteredNativeSos({
 }
 
 Future<bool> persistNativeSosBeforeAcknowledge({
+  required bool delivered,
   required Future<bool> Function() persist,
   required Future<bool> Function() acknowledge,
 }) async {
-  if (!await persist()) return false;
+  if (!await persist() || !delivered) return false;
   return acknowledge();
 }

@@ -309,4 +309,39 @@ void main() {
       isFalse,
     );
   });
+
+  test('native replay imports once and leaves delivery to the native worker', () {
+    final queue = SosEventQueue();
+    final detectedAt = DateTime(2026, 12, 15);
+
+    for (var replay = 0; replay < 2; replay++) {
+      queue.importNative(
+        id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+        uuid: 'UUID',
+        timestamp: detectedAt,
+        delivered: false,
+        duplicateWindow: const Duration(seconds: 45),
+      );
+    }
+
+    expect(queue.events, hasLength(1));
+    expect(queue.pending, hasLength(1));
+    expect(queue.deliveryPending, isEmpty);
+
+    queue.importNative(
+      id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      delivered: true,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+
+    expect(queue.events, hasLength(1));
+    expect(queue.pending, isEmpty);
+
+    final restored = SosEventQueue()..loadJson(queue.toJson());
+    expect(restored.events.single.nativeEventId, contains('UUID'));
+    expect(restored.deliveryPending, isEmpty);
+    expect(restored.pending, isEmpty);
+  });
 }

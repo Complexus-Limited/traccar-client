@@ -6,6 +6,7 @@ class SosDeliveryEvent {
     required this.id,
     required this.uuid,
     required this.timestamp,
+    this.nativeEventId,
     this.attempts = 0,
     this.delivered = false,
     this.deliveredAt,
@@ -14,6 +15,7 @@ class SosDeliveryEvent {
   final String id;
   final String uuid;
   final int timestamp;
+  String? nativeEventId;
   int attempts;
   bool delivered;
   int? deliveredAt;
@@ -26,6 +28,7 @@ class SosDeliveryEvent {
     'sos': true,
     'source': 'b10_ibeacon',
     'beaconUuid': uuid,
+    'nativeEventId': nativeEventId,
     'attempts': attempts,
     'delivered': delivered,
     'deliveredAt': deliveredAt,
@@ -36,6 +39,7 @@ class SosDeliveryEvent {
         id: json['id'] as String,
         uuid: json['uuid'] as String,
         timestamp: json['timestamp'] as int,
+        nativeEventId: json['nativeEventId'] as String?,
         attempts: json['attempts'] as int? ?? 0,
         delivered: json['delivered'] as bool? ?? false,
         deliveredAt: json['deliveredAt'] as int?,
@@ -53,6 +57,11 @@ class SosEventQueue {
 
   List<SosDeliveryEvent> get pending =>
       events.where((event) => !event.delivered).toList(growable: false);
+
+  List<SosDeliveryEvent> get deliveryPending =>
+      pending
+          .where((event) => event.nativeEventId == null)
+          .toList(growable: false);
 
   bool containsEquivalent(
     String uuid,
@@ -96,11 +105,49 @@ class SosEventQueue {
     events.add(SosDeliveryEvent(id: id, uuid: uuid, timestamp: millis));
   }
 
+  void importNative({
+    required String id,
+    required String uuid,
+    required DateTime timestamp,
+    required bool delivered,
+    required Duration duplicateWindow,
+  }) {
+    final millis = timestamp.millisecondsSinceEpoch;
+    SosDeliveryEvent? event;
+    for (final queued in events) {
+      if (queued.id == id ||
+          (queued.uuid == uuid &&
+              (queued.timestamp - millis).abs() <
+                  duplicateWindow.inMilliseconds)) {
+        event = queued;
+        break;
+      }
+    }
+    if (event != null) {
+      event.nativeEventId = id;
+      if (delivered) {
+        event.delivered = true;
+        event.deliveredAt ??= DateTime.now().millisecondsSinceEpoch;
+      }
+      return;
+    }
+    events.add(
+      SosDeliveryEvent(
+        id: id,
+        uuid: uuid,
+        timestamp: millis,
+        nativeEventId: id,
+        delivered: delivered,
+        deliveredAt: delivered ? DateTime.now().millisecondsSinceEpoch : null,
+      ),
+    );
+  }
+
   Future<bool?> deliverNext({
     required Future<bool> Function(String uuid) send,
     required Future<void> Function() persist,
   }) async {
-    final waiting = pending;
+    final waiting = deliveryPending;
     if (waiting.isEmpty) return null;
     final next = waiting.first;
     

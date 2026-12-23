@@ -26,7 +26,9 @@ class B10ScanReceiver : BroadcastReceiver() {
             val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
             val registeredUuid = preferences.getString("registered_beacon_uuid", null)
             val registeredMac = preferences.getString("registered_beacon_mac", null)
-            val store = NativeSosEventStore(File(context.filesDir, "b10_sos_events.txt"))
+            val store = NativeSosEventStore(
+                File(context.filesDir, B10SosDeliveryWorker.OUTBOX_FILE)
+            )
 
             results.forEach { result ->
                 try {
@@ -48,6 +50,7 @@ class B10ScanReceiver : BroadcastReceiver() {
                     )
                     if (event != null) {
                         Log.i(TAG, "Persisted registered B10 SOS event ${event.id}")
+                        B10SosDeliveryWorker.enqueue(context)
                     }
                     MainActivity.notifyPendingSos(store.pending())
                 } catch (error: Exception) {

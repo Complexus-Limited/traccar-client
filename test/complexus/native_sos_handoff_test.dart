@@ -9,6 +9,7 @@ void main() {
     var durable = false;
 
     final imported = await persistNativeSosBeforeAcknowledge(
+      delivered: true,
       persist: () async {
         calls.add('persist');
         durable = true;
@@ -30,6 +31,7 @@ void main() {
     var persistenceAttempts = 0;
 
     final firstAttempt = await persistNativeSosBeforeAcknowledge(
+      delivered: true,
       persist: () async {
         persistenceAttempts++;
         return false;
@@ -40,6 +42,7 @@ void main() {
       },
     );
     final replayAttempt = await persistNativeSosBeforeAcknowledge(
+      delivered: true,
       persist: () async {
         persistenceAttempts++;
         return true;
@@ -105,5 +108,20 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('imported but undelivered native events are not acknowledged', () async {
+    var acknowledgements = 0;
+    final acknowledged = await persistNativeSosBeforeAcknowledge(
+      delivered: false,
+      persist: () async => true,
+      acknowledge: () async {
+        acknowledgements++;
+        return true;
+      },
+    );
+
+    expect(acknowledged, isFalse);
+    expect(acknowledgements, 0);
   });
 }

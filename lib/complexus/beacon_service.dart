@@ -90,6 +90,7 @@ class BeaconService
   bool _initialized = false;
   bool _registrationMode = false;
   bool _monitorDesired = false;
+  bool _nativeSosScanReady = false;
   bool _retryInProgress = false;
   bool _savingEmergency = false;
   Completer<void>? _retryCompletion;
@@ -267,8 +268,11 @@ class BeaconService
   Future<void> _handleNativeCall(MethodCall call) async {
     if (call.method == 'sosDetected' && call.arguments is String) {
       await _onEmergencyAdvertisement(call.arguments as String);
-    } else if (call.method == 'sosDetected' && call.arguments is Map) {
-      await _handleNativeSOS(Map<Object?, Object?>.from(call.arguments as Map));
+    } else if ((call.method == 'sosDetected' ||
+            call.method == 'sosDelivered') &&
+        call.arguments is Map) {
+      final event = Map<Object?, Object?>.from(call.arguments as Map);
+      await _emergencySerial.run(() => _handleNativeSOS(event));
     } else if (call.method == 'monitoringError' && call.arguments is String) {
       status.value = 'iBeacon region monitoring error: ${call.arguments}';
     }
@@ -280,6 +284,7 @@ class BeaconService
     if (uuid is! String || timestamp is! int) return;
     final eventId = event['id'];
     if (Platform.isAndroid) {
+      if (eventId is! String) return;
       if (!matchesRegisteredNativeSos(
         eventUuid: uuid,
         eventMac: event['mac'] is String ? event['mac'] as String : null,
@@ -288,21 +293,41 @@ class BeaconService
       )) {
         return;
       }
-    }
-    final detectedAt = DateTime.fromMillisecondsSinceEpoch(timestamp);
-    if (Platform.isAndroid && eventId is String) {
+      final delivered = event['delivered'] == true;
       await persistNativeSosBeforeAcknowledge(
-        persist: () => _onEmergencyAdvertisement(uuid, detectedAt),
-        acknowledge:
-            () => _regionChannel
-                .invokeMethod<bool>(
-                  'acknowledgePendingSOS',
-                  {'id': eventId},
-                )
-                .then((acknowledged) => acknowledged == true),
+        delivered: delivered,
+        persist: () async {
+          final previousOutbox = _outbox.toJson();
+          try {
+            _outbox.importNative(
+              id: eventId,
+              uuid: IBeaconFrame.normalizeUuid(uuid)!,
+              timestamp: DateTime.fromMillisecondsSinceEpoch(timestamp),
+              delivered: delivered,
+              duplicateWindow: _eventGate.duplicateWindow,
+            );
+            await _saveOutbox();
+            return true;
+          } on Exception catch (error) {
+            _outbox.loadJson(previousOutbox);
+            deliveryStatus.value = 'SOS detected but could not be saved: $error';
+            status.value = 'Emergency delivery needs attention.';
+            return false;
+          }
+        },
+        acknowledge: () async =>
+            await _regionChannel.invokeMethod<bool>(
+              'acknowledgePendingSOS',
+              {'id': eventId},
+            ) ==
+            true,
       );
+      if (delivered) {
+        await retryPendingEvents();
+      }
       return;
     }
+    final detectedAt = DateTime.fromMillisecondsSinceEpoch(timestamp);
     final saved = await _onEmergencyAdvertisement(uuid, detectedAt);
     if (saved && Platform.isIOS) {
       await _regionChannel.invokeMethod<void>('acknowledgePendingSOS');
@@ -316,7 +341,10 @@ class BeaconService
       );
       for (final event in events ?? const <Object?>[]) {
         if (event is Map) {
-          await _handleNativeSOS(Map<Object?, Object?>.from(event));
+          final nativeEvent = Map<Object?, Object?>.from(event);
+          await _emergencySerial.run(
+            () => _handleNativeSOS(nativeEvent),
+          );
         }
       }
     } on PlatformException catch (error) {
@@ -557,8 +585,10 @@ class BeaconService
     }
     if (Platform.isAndroid) {
       try {
-        await _regionChannel.invokeMethod<void>('restoreScan');
+        _nativeSosScanReady =
+            await _regionChannel.invokeMethod<bool>('restoreScan') ?? false;
       } on PlatformException catch (error) {
+        _nativeSosScanReady = false;
         _logBleDebug('native background scanner could not be restored: $error');
       }
     }
@@ -575,11 +605,10 @@ class BeaconService
         'Monitoring while the app is open. Android may pause BLE scanning in the background.';
     _startBleScan();
     final sdkInt = await _androidSdkInt();
-    if (sdkInt <= 30 &&
-        sdkInt >= 29 &&
+    if (sdkInt >= 29 &&
         !(await Permission.locationAlways.status).isGranted) {
       status.value =
-          'Foreground monitoring is active. Allow Location all the time for Android background SOS detection.';
+          'Foreground monitoring is active. Allow Location all the time for background SOS detection and Traccar delivery.';
     }
   }
 
@@ -592,19 +621,18 @@ class BeaconService
       if (request) {
         await [
           if (sdkInt >= 31) Permission.bluetoothScan,
-          if (sdkInt <= 30) Permission.locationWhenInUse,
+          Permission.locationWhenInUse,
         ].request();
       }
-      final granted =
-          sdkInt >= 31
-              ? await Permission.bluetoothScan.status
-              : await Permission.locationWhenInUse.status;
-      if (!granted.isGranted) {
+      final location = await Permission.locationWhenInUse.status;
+      final scan =
+          sdkInt < 31 || (await Permission.bluetoothScan.status).isGranted;
+      if (!location.isGranted || !scan) {
         status.value =
             'Allow Nearby Devices and Location access to scan for your B10 beacon. Check app permissions in Settings if denied.';
         return false;
       }
-      if (sdkInt >= 29 && sdkInt <= 30 && request) {
+      if (sdkInt >= 29 && request) {
         final backgroundLocation = await Permission.locationAlways.status;
         if (!backgroundLocation.isGranted) {
           await Permission.locationAlways.request();
@@ -845,7 +873,8 @@ class BeaconService
 
     if (!_registrationMode) {
       for (final frame in frames) {
-        if (frame.uuid == _selectedUuid) {
+        if (frame.uuid == _selectedUuid &&
+            (!Platform.isAndroid || !_nativeSosScanReady)) {
           unawaited(_onEmergencyAdvertisement(frame.uuid!));
         }
       }
@@ -1100,7 +1129,7 @@ class BeaconService
     _retryCompletion = completion;
     String? failureStatus;
     try {
-      while (_outbox.pending.isNotEmpty) {
+      while (_outbox.deliveryPending.isNotEmpty) {
         try {
           final delivered = await _outbox.deliverNext(
             send:
