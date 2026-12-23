@@ -39,6 +39,7 @@ Build emitted non-fatal notices that Flutter will soon require newer Gradle, And
 - B10 INFO and ACC frames use service data key `ffe1`, marker `A1`, and frame types `08` and `03`. The parser identifies the MAC from the expected reversed-byte positions.
 - SOS payloads are parsed from service data key `a5fd`. UUID, major, minor, and optional transmit-power fields are decoded and normalized.
 - Registration requires matching the selected MAC to a verified BLE peripheral before accepting its SOS UUID. The SOS queue and Traccar SOS alarm path remain implemented.
+- Android now restores a native low-power BLE `PendingIntent` scan for the registered Apple iBeacon UUID and MAC. Only matching `0x004C` / `02 15` manufacturer frames are persisted to the native outbox; Flutter imports and acknowledges events after saving them to its delivery queue. Duplicate suppression covers the 30-second SOS advertisement burst.
 - Unit/widget tests cover B10 frame parsing, identity verification, SOS suppression/queue behavior, registration UI flows, and the new status panel.
 - **Physical verification:** prior user/device reports say B10 discovery, MAC selection, SOS UUID registration, and foreground SOS detection worked on a Samsung Galaxy S23 Ultra. They were not repeated during the latest UI/status work. Do not treat this as current end-to-end verification.
 
@@ -58,10 +59,10 @@ Build emitted non-fatal notices that Flutter will soon require newer Gradle, And
 ## Incomplete or unverified work
 
 1. **Requested help image:** `assets/images/b10-back-help.png` is absent from both this repository and the local reference project. The current help popup still uses `assets/images/b10-back-guide.png`; the requested replacement and final image-fit/light-dark review remain blocked until the actual image is supplied. Do not invent a replacement or MAC address.
-2. **Android background SOS:** not implemented and not reliable in the current lifecycle. `BeaconService` scans through `flutter_reactive_ble` with an empty service filter and stops that scan when Android enters `AppLifecycleState.paused`; it attempts to resume monitoring when the app returns to the foreground. Minimise, another-app focus, and screen lock have not been validated as SOS-safe.
-3. **Android architecture:** Traccar's merged `TrackerService` is a location foreground service, not a BLE scanner. Investigated options are a native filtered `BluetoothLeScanner` `PendingIntent` scan or a dedicated visible `connectedDevice` foreground service. Before selecting, validate the B10 `a5fd` service-data filter and transient SOS advertising window on the S23. Any native receiver must durably hand events into an idempotent retry/delivery path; a wake lock alone does not solve scan lifecycle limits.
+2. **Android locked-screen SOS:** native filtered `BluetoothLeScanner` `PendingIntent` scanning and durable event handoff are implemented. The scanner validates registered UUID and MAC, and the native outbox remains pending until Flutter confirms durable import. Locked-screen capture and Traccar delivery still require physical-device validation; process restart recovery is covered by native store tests.
+3. **Android lifecycle limits:** Android 8+ uses the background `PendingIntent` scan; older versions use an in-process callback and cannot guarantee delivery after process death. When Flutter is unavailable, native events remain queued for startup/resume replay. No separate BLE foreground service or native Traccar upload path is implemented.
 4. **iOS background SOS:** native `CLBeaconRegion` monitoring is implemented for a registered iBeacon UUID and stores a pending event in `UserDefaults`. It depends on CoreLocation authorization/background behavior. CoreLocation region monitoring does not decode arbitrary `a5fd` service data; verify the B10's actual iOS advertisement before claiming compatibility. If SOS is only custom service data, native CoreBluetooth background-central scanning and state restoration need separate investigation and device tests.
-5. **Offline delivery:** the Dart SOS queue persists events before sending and retries from the running app. Background-native event capture and delivery/handoff while the Flutter process is suspended or absent are not implemented.
+5. **Offline delivery:** the Dart SOS queue persists events before sending and retries from the running app; Android native events are acknowledged only after durable queue import. Live locked-screen network delivery still depends on the running app/Traccar SDK and has not been verified on hardware or against a live server.
 6. **Hardware and server testing:** latest main-screen telemetry, locked-screen/background detection, offline retries, live Traccar delivery, and iOS behavior still require controlled physical-device/server validation.
 7. **Release readiness:** latest APK is a debug build; release signing, store packaging, and production rollout have not been verified.
 
@@ -84,6 +85,12 @@ Built build\app\outputs\flutter-apk\app-debug.apk
 ```
 
 No installation was performed after this build. No source, permission, Firebase, Traccar, SOS-queue, application-ID, or iOS-monitoring changes were made as part of the status-document update.
+
+## Issue #6 implementation check (2026-12-23)
+
+- Native Kotlin decoder and event-store regression programs passed (4 tests each), including iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, and failed-write retention.
+- Flutter analysis/tests and Android debug/release builds were not run in this environment because the Flutter/Dart SDK is unavailable.
+- No locked-screen phone test or live Traccar delivery test was performed. These remain required QA checks; do not infer them from the unit tests.
 
 ## Current uncommitted changes
 
