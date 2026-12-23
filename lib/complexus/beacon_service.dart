@@ -265,8 +265,10 @@ class BeaconService
     if (uuid is! String || timestamp is! int) return;
     final eventId = event['id'];
     if (Platform.isAndroid) {
+      final advertisedMac = event['mac'];
+      if (advertisedMac is! String) return;
       final normalizedUuid = IBeaconFrame.normalizeUuid(uuid);
-      final normalizedMac = IBeaconFrame.normalizeMac(event['mac'] as String? ?? '');
+      final normalizedMac = IBeaconFrame.normalizeMac(advertisedMac);
       if (normalizedUuid == null ||
           normalizedUuid != _selectedUuid ||
           normalizedMac == null ||
@@ -301,7 +303,9 @@ class BeaconService
         }
       }
     } on PlatformException catch (error) {
-      debugPrint('[$timestamp] [BEACON_REGION] Pending Android SOS replay failed: $error');
+      debugPrint(
+        '[$timestamp] [BEACON_REGION] Pending Android SOS replay failed: $error',
+      );
     }
   }
 
@@ -553,8 +557,9 @@ class BeaconService
     status.value =
         'Monitoring while the app is open. Android may pause BLE scanning in the background.';
     _startBleScan();
-    if ((await _androidSdkInt()) <= 30 &&
-        (await _androidSdkInt()) >= 29 &&
+    final sdkInt = await _androidSdkInt();
+    if (sdkInt <= 30 &&
+        sdkInt >= 29 &&
         !(await Permission.locationAlways.status).isGranted) {
       status.value =
           'Foreground monitoring is active. Allow Location all the time for Android background SOS detection.';

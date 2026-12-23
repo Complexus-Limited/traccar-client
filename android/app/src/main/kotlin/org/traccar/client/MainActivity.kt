@@ -23,7 +23,7 @@ class MainActivity : FlutterActivity() {
         beaconChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "write" -> handleRegistrationWrite(call, result)
-                "read" -> handleRegistrationRead(call, result)
+                "read" -> handleRegistrationRead(result)
                 "clearRegistration" -> handleRegistrationClear(call, result)
                 "restoreScan" -> {
                     BackgroundB10Scanner.restore(applicationContext)
@@ -66,7 +66,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun handleRegistrationRead(call: MethodCall, result: MethodChannel.Result) {
+    private fun handleRegistrationRead(result: MethodChannel.Result) {
         val context = this.applicationContext
         val prefs = context.getSharedPreferences("beacon_region", Activity.MODE_PRIVATE)
 
@@ -89,9 +89,8 @@ class MainActivity : FlutterActivity() {
         val prefs = context.getSharedPreferences("beacon_region", Activity.MODE_PRIVATE)
 
         try {
-            if (!prefs.edit()
-                .clear()
-                .commit()) {
+            val cleared = prefs.edit().clear().commit()
+            if (!cleared) {
                 throw IllegalStateException("Registration could not be cleared")
             }
             BackgroundB10Scanner.stop(context)
@@ -130,6 +129,13 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         BackgroundB10Scanner.restore(applicationContext)
+    }
+
+    override fun onDestroy() {
+        if (::beaconChannel.isInitialized && pendingSosChannel === beaconChannel) {
+            pendingSosChannel = null
+        }
+        super.onDestroy()
     }
 
     private fun NativeSosEvent.toChannelMap(): Map<String, Any> = mapOf(

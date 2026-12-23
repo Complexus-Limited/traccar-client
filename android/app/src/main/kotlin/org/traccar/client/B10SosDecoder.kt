@@ -32,8 +32,14 @@ object B10SosDecoder {
     }
 
     fun normalizeMac(value: String?): String? {
-        val hex = value?.replace(":", "")?.replace("-", "")?.trim()?.uppercase()
-            ?: return null
+        val candidate = value?.trim() ?: return null
+        if (!candidate.matches(Regex(
+                "^(?:[0-9A-Fa-f]{12}|(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})$"
+            ))
+        ) {
+            return null
+        }
+        val hex = candidate.replace(":", "").replace("-", "").uppercase()
         if (!hex.matches(Regex("[0-9A-F]{12}"))) return null
         return hex.chunked(2).joinToString(":")
     }
