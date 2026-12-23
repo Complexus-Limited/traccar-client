@@ -2,6 +2,12 @@ package org.traccar.client
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 object NativeSosEventStoreTest {
     @JvmStatic
@@ -10,10 +16,11 @@ object NativeSosEventStoreTest {
         testBurstDuplicatesAreSuppressedAcrossAcknowledgementAndRestart()
         testOfflineDeliverySurvivesRestartAndRetriesOnce()
         testTimedOutDeliveryRemainsPending()
+        testCancellationLeavesEventPending()
         testLegacyOutboxRemainsDartManaged()
         testCorruptOutboxIsNotDiscarded()
         testFailedWriteDoesNotReturnAnEventForDelivery()
-        println("All 7 native SOS event store tests passed")
+        println("All 8 native SOS event store tests passed")
     }
 
     private fun testLegacyOutboxRemainsDartManaged() {
@@ -70,7 +77,9 @@ object NativeSosEventStoreTest {
                 100_000
             ) ?: throw AssertionError("Expected the SOS event to be persisted")
             assert(
-                !NativeSosOutboxDelivery.deliverPending(firstStore, { false }),
+                !runSuspend {
+                    NativeSosOutboxDelivery.deliverPending(firstStore, send = { false })
+                },
                 "Offline delivery unexpectedly succeeded"
             )
 
@@ -95,14 +104,16 @@ object NativeSosEventStoreTest {
             var uploads = 0
             val notifications = mutableListOf<NativeSosEvent>()
             assert(
-                NativeSosOutboxDelivery.deliverPending(
-                    restartedStore,
-                    {
+                runSuspend {
+                    NativeSosOutboxDelivery.deliverPending(
+                        restartedStore,
+                        {
                         uploads++
                         true
                     },
                     notifications::add
-                ),
+                    )
+                },
                 "Retry after connectivity did not complete"
             )
             assert(uploads == 1, "Retry sent more than one upload")
@@ -116,13 +127,15 @@ object NativeSosEventStoreTest {
                 "Delivered native event was not retained for Flutter import"
             )
             assert(
-                NativeSosOutboxDelivery.deliverPending(
-                    NativeSosEventStore(file),
-                    {
-                        uploads++
-                        true
-                    }
-                ) && uploads == 1,
+                runSuspend {
+                    NativeSosOutboxDelivery.deliverPending(
+                        NativeSosEventStore(file),
+                        {
+                            uploads++
+                            true
+                        }
+                    )
+                } && uploads == 1,
                 "Already accepted SOS was uploaded again"
             )
         } finally {
@@ -138,9 +151,12 @@ object NativeSosEventStoreTest {
             val event = store.record("C3:00:00:9A:B1:A7", "UUID", "frame", 100_000)
                 ?: throw AssertionError("Expected the SOS event to be persisted")
             assert(
-                !NativeSosOutboxDelivery.deliverPending(store, send = {
-                    throw java.io.IOException("simulated upload timeout")
-                }),
+                !runSuspend {
+                    NativeSosOutboxDelivery.deliverPending(
+                        store,
+                        send = { throw java.io.IOException("simulated upload timeout") }
+                    )
+                },
                 "Timed out upload unexpectedly succeeded"
             )
             val afterRestart = NativeSosEventStore(file)
@@ -152,6 +168,34 @@ object NativeSosEventStoreTest {
                 afterRestart.pending().single().id == event.id,
                 "Timed out SOS was acknowledged"
             )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun testCancellationLeavesEventPending() {
+        val directory = Files.createTempDirectory("b10-sos-cancelled").toFile()
+        try {
+            val file = File(directory, "events.txt")
+            val store = NativeSosEventStore(file)
+            val event = store.record("C3:00:00:9A:B1:A7", "UUID", "frame", 100_000)
+                ?: throw AssertionError("Expected the SOS event to be persisted")
+            try {
+                runSuspend {
+                    NativeSosOutboxDelivery.deliverPending(
+                        store,
+                        send = {
+                            throw java.util.concurrent.CancellationException("worker stopped")
+                        }
+                    )
+                }
+                throw AssertionError("Worker cancellation was swallowed")
+            } catch (_: java.util.concurrent.CancellationException) {
+                assert(
+                    NativeSosEventStore(file).pendingDelivery().single().id == event.id,
+                    "Cancelled delivery removed the event from the outbox"
+                )
+            }
         } finally {
             directory.deleteRecursively()
         }
@@ -246,5 +290,24 @@ object NativeSosEventStoreTest {
 
     private fun assert(condition: Boolean, message: String) {
         if (!condition) throw AssertionError(message)
+    }
+
+    private fun <T> runSuspend(block: suspend () -> T): T {
+        val outcome = AtomicReference<Result<T>>()
+        val completed = CountDownLatch(1)
+        block.startCoroutine(
+            object : Continuation<T> {
+                override val context = EmptyCoroutineContext
+
+                override fun resumeWith(result: Result<T>) {
+                    outcome.set(result)
+                    completed.countDown()
+                }
+            }
+        )
+        if (!completed.await(10, TimeUnit.SECONDS)) {
+            throw AssertionError("Suspending test operation timed out")
+        }
+        return outcome.get().getOrThrow()
     }
 }

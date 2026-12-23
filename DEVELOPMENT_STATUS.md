@@ -88,9 +88,15 @@ No installation was performed after this build. No source, permission, Firebase,
 
 ## Issue #6 implementation check (2026-12-23)
 
-- Native Kotlin decoder, event-store/outbox, and scan-permission regression programs passed (4 decoder, 7 store/delivery, and 7 permission tests), including legacy-outbox migration, iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, offline retention/retry, timeout retention, and API-specific scan permissions.
+- Native Kotlin decoder, event-store/outbox, and scan-permission regression programs passed (4 decoder, 8 store/delivery, and 7 permission tests), including legacy-outbox migration, iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, offline retention/retry, timeout and cancellation retention, and API-specific scan permissions.
 - Flutter analysis/tests and Android debug/release builds were attempted but could not run: Flutter/Dart is unavailable, and Gradle configuration stops because `android/local.properties` (with `flutter.sdk`) is absent.
 - No WorkManager device execution, locked-screen phone test, or live Traccar delivery test was performed. These remain required QA checks; HTTP 2xx test semantics do not prove downstream alarm processing.
+
+## Headless SOS worker review (2026-12-23)
+
+- The app calls `GeolocationService.tracker.init(Preferences.buildConfig())` in `lib/main.dart` before the UI can register a beacon. The SDK's `init` persists its `Config` to `tracker.db`; its native `sharedTracker()` reloads that config in a new process and returns null only when no config was previously saved (`traccar-client-sdk` v1.1.5 `Tracker.kt`, `ConfigStore.kt`, and `TrackerStartup.kt`). The app config persists the reporting endpoint and existing device ID; its `headers` remain empty unless supplied through the SDK.
+- The SDK's suspend `Tracker.requestPosition("sos")` fetches one position and uploads it using the configured endpoint, headers, and device ID. Its Android context extension can launch a permission Activity, so the worker uses the suspend member API after checking location permission and does not depend on a Flutter engine.
+- WorkManager instrumentation coverage was added for a connected-network constraint, expedited quota fallback, exponential backoff, retained events while the constraint is unmet and after a failed upload, retry/recreation, and delivered-state persistence without launching an Activity. AndroidX `TestDriver` can mark constraints met but has no API to make them unmet again, so the test cannot simulate a network drop specifically during the retry backoff. It uses a fake upload result and has not run in this environment; it does not prove a real SDK upload or process-kill recovery.
 
 ## Current uncommitted changes
 

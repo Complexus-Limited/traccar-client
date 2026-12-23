@@ -18,9 +18,22 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.traccar.client.sharedTracker
+
+internal fun interface B10SosUploader {
+    suspend fun upload(): Boolean
+}
+
+internal object B10SosDeliveryRuntime {
+    @Volatile
+    var uploaderFactory: suspend () -> B10SosUploader? = {
+        sharedTracker()?.let { tracker ->
+            B10SosUploader { tracker.requestPosition("sos") }
+        }
+    }
+}
 
 class B10SosDeliveryWorker(
     context: Context,
@@ -34,18 +47,16 @@ class B10SosDeliveryWorker(
                 Log.w(TAG, "Location permissions unavailable; retaining SOS events for retry")
                 return Result.retry()
             }
-            val tracker = withContext(Dispatchers.Main.immediate) {
-                sharedTracker()
+            val uploader = withContext(Dispatchers.IO) {
+                B10SosDeliveryRuntime.uploaderFactory()
             } ?: return Result.retry()
 
             val accepted = NativeSosOutboxDelivery.deliverPending(
                 store = store,
                 send = {
-                    kotlinx.coroutines.runBlocking(Dispatchers.Main.immediate) {
-                        withTimeoutOrNull(DELIVERY_TIMEOUT_MILLIS) {
-                            tracker.requestPosition("sos")
-                        } ?: false
-                    }
+                    withTimeoutOrNull(DELIVERY_TIMEOUT_MILLIS) {
+                        uploader.upload()
+                    } ?: false
                 },
                 onDelivered = MainActivity::notifySosDelivered
             )
@@ -74,19 +85,11 @@ class B10SosDeliveryWorker(
     companion object {
         const val OUTBOX_FILE = "b10_sos_events.txt"
         private const val TAG = "B10SosDeliveryWorker"
-        private const val UNIQUE_WORK = "b10_sos_delivery"
+        internal const val UNIQUE_WORK = "b10_sos_delivery"
         private const val DELIVERY_TIMEOUT_MILLIS = 60_000L
 
         fun enqueue(context: Context) {
-            val request = OneTimeWorkRequestBuilder<B10SosDeliveryWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .build()
+            val request = createRequest()
             try {
                 WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                     UNIQUE_WORK,
@@ -97,5 +100,16 @@ class B10SosDeliveryWorker(
                 Log.w(TAG, "WorkManager unavailable; SOS remains in the durable outbox", error)
             }
         }
+
+        internal fun createRequest() =
+            OneTimeWorkRequestBuilder<B10SosDeliveryWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
     }
 }

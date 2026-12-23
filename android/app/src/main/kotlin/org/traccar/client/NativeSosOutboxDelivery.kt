@@ -3,9 +3,9 @@ package org.traccar.client
 import java.util.concurrent.CancellationException
 
 object NativeSosOutboxDelivery {
-    fun deliverPending(
+    suspend fun deliverPending(
         store: NativeSosEventStore,
-        send: (NativeSosEvent) -> Boolean,
+        send: suspend (NativeSosEvent) -> Boolean,
         onDelivered: (NativeSosEvent) -> Unit = {}
     ): Boolean {
         for (event in store.pendingDelivery()) {
