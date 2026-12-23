@@ -281,4 +281,32 @@ void main() {
     final restored = SosEventQueue()..loadJson(queue.toJson());
     expect(restored.pending, isEmpty);
   });
+
+  test('recent persisted SOS identifies a native replay duplicate', () {
+    final queue =
+        SosEventQueue()
+          ..add(
+            '00112233-4455-6677-8899-AABBCCDDEEFF',
+            DateTime(2026, 12, 15),
+          );
+    const uuid = '00112233-4455-6677-8899-AABBCCDDEEFF';
+    const duplicateWindow = Duration(seconds: 45);
+
+    expect(
+      queue.containsEquivalent(
+        uuid,
+        DateTime(2026, 12, 15).add(const Duration(seconds: 44)),
+        within: duplicateWindow,
+      ),
+      isTrue,
+    );
+    expect(
+      queue.containsEquivalent(
+        uuid,
+        DateTime(2026, 12, 15).add(duplicateWindow),
+        within: duplicateWindow,
+      ),
+      isFalse,
+    );
+  });
 }

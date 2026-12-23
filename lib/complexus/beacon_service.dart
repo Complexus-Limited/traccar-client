@@ -988,7 +988,11 @@ class BeaconService
       registrationMode: _registrationMode,
       now: now,
     )) {
-      return true;
+      return _outbox.containsEquivalent(
+        uuid,
+        now,
+        within: _eventGate.duplicateWindow,
+      );
     }
     final saved = await _recordEmergency(uuid, now);
     if (!saved) _eventGate.lastAcceptedAt = previousEvent;
@@ -1003,10 +1007,15 @@ class BeaconService
       return false;
     }
     final millis = timestamp.millisecondsSinceEpoch;
+    final eventId = '$millis-$uuid';
+    final alreadyQueued = _outbox.events.any((event) => event.id == eventId);
     try {
       _outbox.add(uuid, timestamp);
       await _saveOutbox();
     } on Exception catch (error) {
+      if (!alreadyQueued) {
+        _outbox.events.removeWhere((event) => event.id == eventId);
+      }
       deliveryStatus.value = 'SOS detected but could not be saved: $error';
       status.value = 'Emergency delivery needs attention.';
       return false;

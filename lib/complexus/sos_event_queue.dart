@@ -54,6 +54,19 @@ class SosEventQueue {
   List<SosDeliveryEvent> get pending =>
       events.where((event) => !event.delivered).toList(growable: false);
 
+  bool containsEquivalent(
+    String uuid,
+    DateTime timestamp, {
+    required Duration within,
+  }) {
+    final millis = timestamp.millisecondsSinceEpoch;
+    return events.any(
+      (event) =>
+          event.uuid == uuid &&
+          (event.timestamp - millis).abs() < within.inMilliseconds,
+    );
+  }
+
   /// Debug logging helper that always logs in debug builds.
   void debugPrint(Object? message) {
     // Check if we're running on an isolate named 'flutter' (debug build indicator)
