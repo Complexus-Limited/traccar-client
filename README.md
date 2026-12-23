@@ -58,14 +58,16 @@ attached as custom attributes to the uploaded position. Confirm Traccar server a
 mapping and notification rules separately; an `alarm=sos` upload does not by itself
 guarantee a server notification.
 
-Android uses a manufacturer-filtered BLE `PendingIntent` scan for the registered
-iBeacon UUID, validates the advertised UUID and MAC, and durably queues SOS events
-before handing them to the app's existing retry queue. Pending events replay when
-the Flutter app starts or resumes. Android 10/11 also requires background location
-permission for locked-screen scan delivery; newer Android versions require Nearby
-Devices access. If Android terminates the app process, native events remain queued
-until the app can resume delivery. Locked-screen detection and delivery still need
-physical-device and server verification and are not an emergency-grade guarantee.
+Android 8.0 and later use a manufacturer-filtered BLE `PendingIntent` scan for the
+registered iBeacon UUID; Android 7.x uses an in-process scan callback. Both validate
+the advertised UUID and MAC and durably queue SOS events before handing them to the
+app's existing retry queue. Pending events replay when the Flutter app starts or
+resumes. Android 10/11 also requires background location permission for locked-screen
+scan delivery; newer Android versions require Nearby Devices access. On Android 8.0
+and later a pending-intent scan can wake the receiver after process death; delivery
+then waits until the Flutter app resumes. Android 7.x cannot capture SOS while the
+app process is absent. Locked-screen detection and delivery still need physical-device
+and server verification and are not an emergency-grade guarantee.
 
 iOS uses CoreLocation iBeacon region monitoring for the selected UUID, subject to
 Always Location authorization and Apple's background execution behavior. Neither

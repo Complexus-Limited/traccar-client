@@ -11,50 +11,54 @@ import java.io.File
 class B10ScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "org.traccar.client.B10Scanner.PENDING_SCAN") return
-
-        val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
-        val registeredUuid = preferences.getString("registered_beacon_uuid", null)
-        val registeredMac = preferences.getString("registered_beacon_mac", null)
-        val store = NativeSosEventStore(File(context.filesDir, "b10_sos_events.txt"))
-        val results = scanResults(intent)
-
-        results.forEach { result ->
-            try {
-                val manufacturerData = result.scanRecord?.getManufacturerSpecificData(0x004c)
-                    ?: return@forEach
-                val frame = B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData)
-                    ?: return@forEach
-                val mac = result.device.address
-                if (!B10SosDecoder.matchesRegistration(frame, mac, registeredUuid, registeredMac)) {
-                    return@forEach
-                }
-
-                val normalizedMac = B10SosDecoder.normalizeMac(mac) ?: return@forEach
-                val event = store.record(
-                    mac = normalizedMac,
-                    uuid = frame.uuid,
-                    rawData = manufacturerData.toHex(),
-                    timestamp = System.currentTimeMillis()
-                )
-                if (event != null) {
-                    Log.i(TAG, "Persisted registered B10 SOS event ${event.id}")
-                }
-                MainActivity.notifyPendingSos(store.pending())
-            } catch (error: Exception) {
-                Log.e(TAG, "Could not persist or hand off B10 SOS event", error)
-            }
-        }
+        processScanResults(context, scanResults(intent))
     }
 
-    @Suppress("DEPRECATION")
-    private fun scanResults(intent: Intent): List<ScanResult> =
-        intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
+    private fun scanResults(intent: Intent): List<ScanResult> {
+        @Suppress("DEPRECATION")
+        return intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
             ?: emptyList()
+    }
 
-    private fun ByteArray.toHex(): String =
-        joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    companion object {
+        fun processScanResults(context: Context, results: List<ScanResult>) {
+            if (results.isEmpty()) return
+            val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
+            val registeredUuid = preferences.getString("registered_beacon_uuid", null)
+            val registeredMac = preferences.getString("registered_beacon_mac", null)
+            val store = NativeSosEventStore(File(context.filesDir, "b10_sos_events.txt"))
 
-    private companion object {
-        const val TAG = "B10ScanReceiver"
+            results.forEach { result ->
+                try {
+                    val manufacturerData = result.scanRecord?.getManufacturerSpecificData(0x004c)
+                        ?: return@forEach
+                    val frame = B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData)
+                        ?: return@forEach
+                    val mac = result.device.address
+                    if (!B10SosDecoder.matchesRegistration(frame, mac, registeredUuid, registeredMac)) {
+                        return@forEach
+                    }
+
+                    val normalizedMac = B10SosDecoder.normalizeMac(mac) ?: return@forEach
+                    val event = store.record(
+                        mac = normalizedMac,
+                        uuid = frame.uuid,
+                        rawData = manufacturerData.toHex(),
+                        timestamp = System.currentTimeMillis()
+                    )
+                    if (event != null) {
+                        Log.i(TAG, "Persisted registered B10 SOS event ${event.id}")
+                    }
+                    MainActivity.notifyPendingSos(store.pending())
+                } catch (error: Exception) {
+                    Log.e(TAG, "Could not persist or hand off B10 SOS event", error)
+                }
+            }
+        }
+
+        private fun ByteArray.toHex(): String =
+            joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+        private const val TAG = "B10ScanReceiver"
     }
 }

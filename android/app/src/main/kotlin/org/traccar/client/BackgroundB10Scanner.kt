@@ -3,7 +3,10 @@ package org.traccar.client
 import android.Manifest
 import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.Intent
@@ -17,6 +20,8 @@ object BackgroundB10Scanner {
     private const val APPLE_COMPANY_ID = 0x004c
     private const val IBEACON_PREFIX_1 = 0x02
     private const val IBEACON_PREFIX_2 = 0x15
+    private var legacyScanner: BluetoothLeScanner? = null
+    private var legacyCallback: ScanCallback? = null
 
     fun restore(context: Context) {
         val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
@@ -50,11 +55,26 @@ object BackgroundB10Scanner {
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
             .build()
-        val pendingIntent = scanPendingIntent(context)
-
         try {
-            scanner.stopScan(pendingIntent)
-            scanner.startScan(listOf(filter), settings, pendingIntent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val pendingIntent = scanPendingIntent(context)
+                scanner.stopScan(pendingIntent)
+                scanner.startScan(listOf(filter), settings, pendingIntent)
+            } else {
+                legacyCallback?.let { legacyScanner?.stopScan(it) }
+                val callback = object : ScanCallback() {
+                    override fun onScanResult(callbackType: Int, result: ScanResult) {
+                        B10ScanReceiver.processScanResults(context, listOf(result))
+                    }
+
+                    override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                        B10ScanReceiver.processScanResults(context, results)
+                    }
+                }
+                scanner.startScan(listOf(filter), settings, callback)
+                legacyScanner = scanner
+                legacyCallback = callback
+            }
             Log.i(TAG, "Registered iBeacon SOS background scan restored")
         } catch (error: SecurityException) {
             Log.w(TAG, "BLE scan permission was revoked", error)
@@ -68,7 +88,13 @@ object BackgroundB10Scanner {
             ?.adapter?.bluetoothLeScanner ?: return
         if (!hasScanPermissions(context)) return
         try {
-            scanner.stopScan(scanPendingIntent(context))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                scanner.stopScan(scanPendingIntent(context))
+            } else {
+                legacyCallback?.let { legacyScanner?.stopScan(it) }
+                legacyCallback = null
+                legacyScanner = null
+            }
         } catch (error: SecurityException) {
             Log.w(TAG, "BLE scan permission was revoked before stopping", error)
         }
