@@ -58,6 +58,9 @@ object BackgroundB10Scanner {
             .build()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val oldPendingIntent = scanPendingIntent(context, immutable = true)
+                scanner.stopScan(oldPendingIntent)
+                oldPendingIntent.cancel()
                 val pendingIntent = scanPendingIntent(context)
                 scanner.stopScan(pendingIntent)
                 scanner.startScan(listOf(filter), settings, pendingIntent)
@@ -91,6 +94,9 @@ object BackgroundB10Scanner {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 scanner.stopScan(scanPendingIntent(context))
+                val oldPendingIntent = scanPendingIntent(context, immutable = true)
+                scanner.stopScan(oldPendingIntent)
+                oldPendingIntent.cancel()
             } else {
                 legacyCallback?.let { legacyScanner?.stopScan(it) }
                 legacyCallback = null
@@ -101,21 +107,23 @@ object BackgroundB10Scanner {
         }
     }
 
-    internal fun scanPendingIntent(context: Context): PendingIntent =
+    internal fun scanPendingIntent(context: Context, immutable: Boolean = false): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             REQUEST_CODE,
             Intent(context, B10ScanReceiver::class.java).setAction(
                 "org.traccar.client.B10Scanner.PENDING_SCAN"
             ),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or when {
+                immutable -> PendingIntent.FLAG_IMMUTABLE
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
+                else -> 0
+            }
         )
 
     private fun hasScanPermissions(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             return context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
-                PackageManager.PERMISSION_GRANTED &&
-                context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED
         }
         val hasForegroundLocation = context.checkSelfPermission(

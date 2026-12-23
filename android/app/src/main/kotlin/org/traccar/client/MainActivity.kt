@@ -3,6 +3,9 @@ package org.traccar.client
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -150,22 +153,29 @@ class MainActivity : FlutterActivity() {
     companion object {
         @Volatile
         private var pendingSosChannel: MethodChannel? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
 
         fun notifyPendingSos(events: List<NativeSosEvent>) {
             if (events.isEmpty()) return
-            val channel = pendingSosChannel ?: return
-            events.forEach { event ->
-                channel.invokeMethod(
-                    "sosDetected",
-                    mapOf(
-                        "id" to event.id,
-                        "uuid" to event.uuid,
-                        "timestamp" to event.timestamp,
-                        "mac" to event.mac,
-                        "rawData" to event.rawData,
-                        "type" to "sos"
-                    )
-                )
+            mainHandler.post {
+                val channel = pendingSosChannel ?: return@post
+                events.forEach { event ->
+                    try {
+                        channel.invokeMethod(
+                            "sosDetected",
+                            mapOf(
+                                "id" to event.id,
+                                "uuid" to event.uuid,
+                                "timestamp" to event.timestamp,
+                                "mac" to event.mac,
+                                "rawData" to event.rawData,
+                                "type" to "sos"
+                            )
+                        )
+                    } catch (error: RuntimeException) {
+                        Log.w("MainActivity", "SOS notification deferred until replay", error)
+                    }
+                }
             }
         }
     }

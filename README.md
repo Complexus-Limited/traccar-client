@@ -64,9 +64,11 @@ the advertised UUID and MAC and durably queue SOS events before handing them to 
 app's existing retry queue. Pending events replay when the Flutter app starts or
 resumes. Android 10/11 also requires background location permission for locked-screen
 scan delivery; newer Android versions require Nearby Devices access. On Android 8.0
-and later a pending-intent scan can wake the receiver after process death; delivery
-then waits until the Flutter app resumes. Android 7.x cannot capture SOS while the
-app process is absent. Locked-screen detection and delivery still need physical-device
+and later a pending-intent scan can wake the receiver after process death. When the
+Flutter engine is unavailable, delivery still waits for the app to restart or resume;
+live delivery without the engine is not implemented. Android 7.x cannot capture SOS
+while the app process is absent. Traccar location delivery separately requires its
+location permissions. Locked-screen detection and delivery still need physical-device
 and server verification and are not an emergency-grade guarantee.
 
 iOS uses CoreLocation iBeacon region monitoring for the selected UUID, subject to

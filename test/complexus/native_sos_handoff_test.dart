@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:traccar_client/complexus/native_sos_handoff.dart';
 
@@ -51,6 +53,36 @@ void main() {
     expect(firstAttempt, isFalse);
     expect(replayAttempt, isTrue);
     expect(persistenceAttempts, 2);
+    expect(acknowledgements, 1);
+  });
+
+  test('concurrent replay waits for failed persistence before acknowledging', () async {
+    final serial = SosHandoffSerial();
+    final firstWrite = Completer<bool>();
+    var durable = false;
+    var acknowledgements = 0;
+
+    Future<bool> attempt(Future<bool> Function() persist) => serial.run(
+      () => persistNativeSosBeforeAcknowledge(
+        persist: persist,
+        acknowledge: () async {
+          expect(durable, isTrue);
+          acknowledgements++;
+          return true;
+        },
+      ),
+    );
+
+    final first = attempt(() => firstWrite.future);
+    final second = attempt(() async {
+      durable = true;
+      return true;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(durable, isFalse);
+    firstWrite.complete(false);
+    expect(await first, isFalse);
+    expect(await second, isTrue);
     expect(acknowledgements, 1);
   });
 

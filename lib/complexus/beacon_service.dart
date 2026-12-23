@@ -91,6 +91,9 @@ class BeaconService
   bool _registrationMode = false;
   bool _monitorDesired = false;
   bool _retryInProgress = false;
+  bool _savingEmergency = false;
+  Completer<void>? _retryCompletion;
+  final SosHandoffSerial _emergencySerial = SosHandoffSerial();
   bool _outboxLoadFailed = false;
   bool _savingRegistration = false;
   BeaconRegistrationRecord? _registrationRecord;
@@ -585,26 +588,23 @@ class BeaconService
     required bool forRegion,
   }) async {
     if (Platform.isAndroid) {
+      final sdkInt = await _androidSdkInt();
       if (request) {
         await [
-          Permission.bluetoothScan,
-          Permission.bluetoothConnect,
-          Permission.locationWhenInUse,
+          if (sdkInt >= 31) Permission.bluetoothScan,
+          if (sdkInt <= 30) Permission.locationWhenInUse,
         ].request();
       }
-      final scan = await Permission.bluetoothScan.status;
-      final connect = await Permission.bluetoothConnect.status;
-      final foregroundLocation = await Permission.locationWhenInUse.status;
-      final sdkInt = await _androidSdkInt();
-      final needsLocationPermission = sdkInt <= 30;
-      if (!scan.isGranted ||
-          !connect.isGranted ||
-          (needsLocationPermission && !foregroundLocation.isGranted)) {
+      final granted =
+          sdkInt >= 31
+              ? await Permission.bluetoothScan.status
+              : await Permission.locationWhenInUse.status;
+      if (!granted.isGranted) {
         status.value =
             'Allow Nearby Devices and Location access to scan for your B10 beacon. Check app permissions in Settings if denied.';
         return false;
       }
-      if (sdkInt >= 29 && request) {
+      if (sdkInt >= 29 && sdkInt <= 30 && request) {
         final backgroundLocation = await Permission.locationAlways.status;
         if (!backgroundLocation.isGranted) {
           await Permission.locationAlways.request();
@@ -979,7 +979,16 @@ class BeaconService
   Future<bool> _onEmergencyAdvertisement(
     String uuid, [
     DateTime? detectedAt,
-  ]) async {
+  ]) {
+    return _emergencySerial.run(
+      () => _processEmergencyAdvertisement(uuid, detectedAt),
+    );
+  }
+
+  Future<bool> _processEmergencyAdvertisement(
+    String uuid,
+    DateTime? detectedAt,
+  ) async {
     final now = detectedAt ?? DateTime.now();
     final previousEvent = _eventGate.lastAcceptedAt;
     if (!_eventGate.shouldAccept(
@@ -1006,9 +1015,13 @@ class BeaconService
       status.value = 'Emergency delivery needs attention.';
       return false;
     }
+    while (_retryCompletion != null) {
+      await _retryCompletion!.future;
+    }
     final millis = timestamp.millisecondsSinceEpoch;
     final eventId = '$millis-$uuid';
     final alreadyQueued = _outbox.events.any((event) => event.id == eventId);
+    _savingEmergency = true;
     try {
       _outbox.add(uuid, timestamp);
       await _saveOutbox();
@@ -1019,6 +1032,8 @@ class BeaconService
       deliveryStatus.value = 'SOS detected but could not be saved: $error';
       status.value = 'Emergency delivery needs attention.';
       return false;
+    } finally {
+      _savingEmergency = false;
     }
     String? persistenceWarning;
     try {
@@ -1077,8 +1092,12 @@ class BeaconService
       Preferences.instance.setString(Preferences.sosOutbox, _outbox.toJson());
 
   Future<void> retryPendingEvents() async {
-    if (_retryInProgress || !_initialized || _outboxLoadFailed) return;
+    if (_retryInProgress || !_initialized || _outboxLoadFailed || _savingEmergency) {
+      return;
+    }
     _retryInProgress = true;
+    final completion = Completer<void>();
+    _retryCompletion = completion;
     String? failureStatus;
     try {
       while (_outbox.pending.isNotEmpty) {
@@ -1110,6 +1129,8 @@ class BeaconService
       }
     } finally {
       _retryInProgress = false;
+      _retryCompletion = null;
+      completion.complete();
     }
   }
 
