@@ -151,7 +151,8 @@ class MainActivity : FlutterActivity() {
         "mac" to mac,
         "rawData" to rawData,
         "type" to "sos",
-        "delivered" to delivered
+        "delivered" to delivered,
+        "workerManaged" to workerManaged
     )
 
     companion object {
@@ -191,7 +192,8 @@ class MainActivity : FlutterActivity() {
             "mac" to mac,
             "rawData" to rawData,
             "type" to "sos",
-            "delivered" to delivered
+            "delivered" to delivered,
+            "workerManaged" to workerManaged
         )
     }
 }

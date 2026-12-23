@@ -294,7 +294,9 @@ class BeaconService
         return;
       }
       final delivered = event['delivered'] == true;
+      final workerManaged = event['workerManaged'] == true;
       await persistNativeSosBeforeAcknowledge(
+        deliveryRequired: workerManaged,
         delivered: delivered,
         persist: () async {
           final previousOutbox = _outbox.toJson();
@@ -303,6 +305,7 @@ class BeaconService
               id: eventId,
               uuid: IBeaconFrame.normalizeUuid(uuid)!,
               timestamp: DateTime.fromMillisecondsSinceEpoch(timestamp),
+              workerManaged: workerManaged,
               delivered: delivered,
               duplicateWindow: _eventGate.duplicateWindow,
             );
@@ -322,7 +325,7 @@ class BeaconService
             ) ==
             true,
       );
-      if (delivered) {
+      if (delivered || !workerManaged) {
         await retryPendingEvents();
       }
       return;

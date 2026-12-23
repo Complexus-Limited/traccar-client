@@ -63,8 +63,10 @@ separately.
 Android 8.0 and later use a manufacturer-filtered BLE `PendingIntent` scan for the
 registered iBeacon UUID; Android 7.x uses an in-process scan callback. Both validate
 the advertised UUID and MAC and durably queue SOS events before enqueueing WorkManager
-delivery. Flutter imports the event without sending a second alarm and acknowledges it
-after the worker reports an accepted upload. Android 10+ also requires background
+delivery. New worker-managed events are imported without a competing Dart upload and
+acknowledged after the worker reports an accepted upload. Legacy six-field outbox
+events and ambiguous transitional records remain Dart-managed and are acknowledged
+after durable Flutter import. Android 10+ also requires background
 location for the SDK's location request; Android 10/11 need background location for
 locked-screen scanning, and Android 12+ scanning uses Nearby Devices permission
 without requiring `BLUETOOTH_CONNECT`. Android 8.0+ pending-intent scans can wake the

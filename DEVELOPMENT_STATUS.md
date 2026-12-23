@@ -88,7 +88,7 @@ No installation was performed after this build. No source, permission, Firebase,
 
 ## Issue #6 implementation check (2026-12-23)
 
-- Native Kotlin decoder and event-store/outbox regression programs passed (4 decoder and 6 store/delivery tests), including iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, offline retention/retry, timeout retention, and delivered-state persistence.
+- Native Kotlin decoder, event-store/outbox, and scan-permission regression programs passed (4 decoder, 7 store/delivery, and 7 permission tests), including legacy-outbox migration, iBeacon-vs-INFO/ACC recognition, registered UUID/MAC matching, restart persistence, burst deduplication, offline retention/retry, timeout retention, and API-specific scan permissions.
 - Flutter analysis/tests and Android debug/release builds were attempted but could not run: Flutter/Dart is unavailable, and Gradle configuration stops because `android/local.properties` (with `flutter.sdk`) is absent.
 - No WorkManager device execution, locked-screen phone test, or live Traccar delivery test was performed. These remain required QA checks; HTTP 2xx test semantics do not prove downstream alarm processing.
 

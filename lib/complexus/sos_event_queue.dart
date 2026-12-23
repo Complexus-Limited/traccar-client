@@ -109,6 +109,7 @@ class SosEventQueue {
     required String id,
     required String uuid,
     required DateTime timestamp,
+    required bool workerManaged,
     required bool delivered,
     required Duration duplicateWindow,
   }) {
@@ -124,7 +125,11 @@ class SosEventQueue {
       }
     }
     if (event != null) {
-      event.nativeEventId = id;
+      if (workerManaged) {
+        event.nativeEventId = id;
+      } else if (event.nativeEventId == id) {
+        event.nativeEventId = null;
+      }
       if (delivered) {
         event.delivered = true;
         event.deliveredAt ??= DateTime.now().millisecondsSinceEpoch;
@@ -136,7 +141,7 @@ class SosEventQueue {
         id: id,
         uuid: uuid,
         timestamp: millis,
-        nativeEventId: id,
+        nativeEventId: workerManaged ? id : null,
         delivered: delivered,
         deliveredAt: delivered ? DateTime.now().millisecondsSinceEpoch : null,
       ),

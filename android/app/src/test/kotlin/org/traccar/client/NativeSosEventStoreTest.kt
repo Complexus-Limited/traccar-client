@@ -10,9 +10,52 @@ object NativeSosEventStoreTest {
         testBurstDuplicatesAreSuppressedAcrossAcknowledgementAndRestart()
         testOfflineDeliverySurvivesRestartAndRetriesOnce()
         testTimedOutDeliveryRemainsPending()
+        testLegacyOutboxRemainsDartManaged()
         testCorruptOutboxIsNotDiscarded()
         testFailedWriteDoesNotReturnAnEventForDelivery()
-        println("All 6 native SOS event store tests passed")
+        println("All 7 native SOS event store tests passed")
+    }
+
+    private fun testLegacyOutboxRemainsDartManaged() {
+        val directory = Files.createTempDirectory("b10-sos-legacy").toFile()
+        try {
+            val file = File(directory, "events.txt")
+            val store = NativeSosEventStore(file)
+            store.record("C3:00:00:9A:B1:A7", "UUID", "frame", 100_000)
+                ?: throw AssertionError("Expected the new worker-managed event")
+            val fields = file.readText().trim().split('|')
+
+            file.writeText(fields.take(6).joinToString("|") + "\n")
+            val legacyStore = NativeSosEventStore(file)
+            assert(
+                !legacyStore.pending().single().workerManaged,
+                "Legacy outbox event was treated as worker-managed"
+            )
+            assert(
+                legacyStore.pendingDelivery().isEmpty(),
+                "Legacy event was scheduled for a duplicate native upload"
+            )
+
+            file.writeText(fields.take(7).joinToString("|") + "\n")
+            val transitionalStore = NativeSosEventStore(file)
+            assert(
+                !transitionalStore.pending().single().workerManaged,
+                "Ambiguous seven-field event was treated as worker-managed"
+            )
+            assert(
+                transitionalStore.pendingDelivery().isEmpty(),
+                "Ambiguous event was scheduled before Flutter could reconcile it"
+            )
+            assert(transitionalStore.acknowledge(
+                transitionalStore.pending().single().id
+            ), "Legacy event was not acknowledged after import")
+            assert(
+                NativeSosEventStore(file).pendingDelivery().isEmpty(),
+                "Rewritten legacy event became worker-managed"
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     private fun testOfflineDeliverySurvivesRestartAndRetriesOnce() {

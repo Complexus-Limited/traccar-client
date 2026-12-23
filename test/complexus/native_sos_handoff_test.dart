@@ -9,6 +9,7 @@ void main() {
     var durable = false;
 
     final imported = await persistNativeSosBeforeAcknowledge(
+      deliveryRequired: true,
       delivered: true,
       persist: () async {
         calls.add('persist');
@@ -31,6 +32,7 @@ void main() {
     var persistenceAttempts = 0;
 
     final firstAttempt = await persistNativeSosBeforeAcknowledge(
+      deliveryRequired: true,
       delivered: true,
       persist: () async {
         persistenceAttempts++;
@@ -42,6 +44,7 @@ void main() {
       },
     );
     final replayAttempt = await persistNativeSosBeforeAcknowledge(
+      deliveryRequired: true,
       delivered: true,
       persist: () async {
         persistenceAttempts++;
@@ -67,6 +70,7 @@ void main() {
 
     Future<bool> attempt(Future<bool> Function() persist) => serial.run(
       () => persistNativeSosBeforeAcknowledge(
+        deliveryRequired: true,
         persist: persist,
         acknowledge: () async {
           expect(durable, isTrue);
@@ -113,6 +117,7 @@ void main() {
   test('imported but undelivered native events are not acknowledged', () async {
     var acknowledgements = 0;
     final acknowledged = await persistNativeSosBeforeAcknowledge(
+      deliveryRequired: true,
       delivered: false,
       persist: () async => true,
       acknowledge: () async {
@@ -123,5 +128,21 @@ void main() {
 
     expect(acknowledged, isFalse);
     expect(acknowledgements, 0);
+  });
+
+  test('legacy event is acknowledged after durable Dart import', () async {
+    var acknowledgements = 0;
+    final acknowledged = await persistNativeSosBeforeAcknowledge(
+      deliveryRequired: false,
+      delivered: false,
+      persist: () async => true,
+      acknowledge: () async {
+        acknowledgements++;
+        return true;
+      },
+    );
+
+    expect(acknowledged, isTrue);
+    expect(acknowledgements, 1);
   });
 }

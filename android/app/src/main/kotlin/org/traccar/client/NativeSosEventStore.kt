@@ -14,7 +14,8 @@ data class NativeSosEvent(
     val uuid: String,
     val rawData: String,
     val acknowledged: Boolean = false,
-    val delivered: Boolean = false
+    val delivered: Boolean = false,
+    val workerManaged: Boolean = true
 )
 
 class NativeSosEventStore(
@@ -50,7 +51,7 @@ class NativeSosEventStore(
     }
 
     fun pendingDelivery(): List<NativeSosEvent> = synchronized(lock) {
-        readEvents().filterNot { it.delivered }
+        readEvents().filter { it.workerManaged && !it.delivered }
     }
 
     fun markDelivered(id: String): Boolean = synchronized(lock) {
@@ -77,7 +78,7 @@ class NativeSosEventStore(
         if (!file.exists()) return emptyList()
         return file.readLines(StandardCharsets.UTF_8).filter(String::isNotEmpty).map { line ->
             val fields = line.split('|')
-            if (fields.size !in 6..7) throw IOException("Invalid native SOS outbox record")
+            if (fields.size !in 6..8) throw IOException("Invalid native SOS outbox record")
             NativeSosEvent(
                 id = decode(fields[0]),
                 timestamp = fields[1].toLong(),
@@ -94,6 +95,13 @@ class NativeSosEventStore(
                         "0" -> false
                         "1" -> true
                         else -> throw IOException("Invalid native SOS delivery state")
+                    }
+                } ?: false,
+                workerManaged = fields.getOrNull(7)?.let {
+                    when (it) {
+                        "0" -> false
+                        "1" -> true
+                        else -> throw IOException("Invalid native SOS worker state")
                     }
                 } ?: false
             )
@@ -112,7 +120,8 @@ class NativeSosEventStore(
                     "${encode(event.id)}|${event.timestamp}|${encode(event.mac)}|" +
                         "${encode(event.uuid)}|${encode(event.rawData)}|" +
                         "${if (event.acknowledged) 1 else 0}|" +
-                        "${if (event.delivered) 1 else 0}\n"
+                        "${if (event.delivered) 1 else 0}|" +
+                        "${if (event.workerManaged) 1 else 0}\n"
                 }
                 output.write(text.toByteArray(StandardCharsets.UTF_8))
                 output.fd.sync()
