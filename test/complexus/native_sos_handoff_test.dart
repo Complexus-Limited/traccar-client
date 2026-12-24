@@ -71,6 +71,7 @@ void main() {
     Future<bool> attempt(Future<bool> Function() persist) => serial.run(
       () => persistNativeSosBeforeAcknowledge(
         deliveryRequired: true,
+        delivered: true,
         persist: persist,
         acknowledge: () async {
           expect(durable, isTrue);
