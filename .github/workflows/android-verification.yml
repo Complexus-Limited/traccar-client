@@ -25,6 +25,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -66,7 +70,7 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee ../ci-logs/android-unit-tests.log
+          gradle :app:testDebugUnitTest --no-daemon 2>&1 | tee ../ci-logs/android-unit-tests.log
 
       - name: Assemble debug APK
         id: debug
@@ -74,14 +78,14 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee ../ci-logs/assemble-debug.log
+          gradle :app:assembleDebug --no-daemon 2>&1 | tee ../ci-logs/assemble-debug.log
 
       - name: Assemble release
         if: ${{ !cancelled() && steps.android.outcome == 'success' }}
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee ../ci-logs/assemble-release.log
+          gradle :app:assembleRelease --no-daemon 2>&1 | tee ../ci-logs/assemble-release.log
 
       - name: Upload verification logs
         if: ${{ always() }}
