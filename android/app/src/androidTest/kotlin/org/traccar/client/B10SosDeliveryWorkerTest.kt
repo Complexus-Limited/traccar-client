@@ -83,7 +83,7 @@ class B10SosDeliveryWorkerTest {
 
         workManager.enqueueUniqueWork(
             B10SosDeliveryWorker.UNIQUE_WORK,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         ).result.get()
         var info = uniqueWorkInfo()
