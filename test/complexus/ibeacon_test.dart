@@ -231,6 +231,24 @@ void main() {
       ),
       isFalse,
     );
+    expect(
+      gate.shouldAccept(
+        uuid: 'SOS',
+        selectedUuid: 'SOS',
+        registrationMode: false,
+        now: acceptedAt.add(const Duration(seconds: 44)),
+      ),
+      isFalse,
+    );
+    expect(
+      gate.shouldAccept(
+        uuid: 'SOS',
+        selectedUuid: 'SOS',
+        registrationMode: false,
+        now: acceptedAt.add(const Duration(seconds: 45)),
+      ),
+      isTrue,
+    );
   });
 
   test('failed SOS transmission remains queued until confirmed', () async {
@@ -262,5 +280,137 @@ void main() {
 
     final restored = SosEventQueue()..loadJson(queue.toJson());
     expect(restored.pending, isEmpty);
+  });
+
+  test('recent persisted SOS identifies a native replay duplicate', () {
+    final queue =
+        SosEventQueue()
+          ..add(
+            '00112233-4455-6677-8899-AABBCCDDEEFF',
+            DateTime(2026, 12, 15),
+          );
+    const uuid = '00112233-4455-6677-8899-AABBCCDDEEFF';
+    const duplicateWindow = Duration(seconds: 45);
+
+    expect(
+      queue.containsEquivalent(
+        uuid,
+        DateTime(2026, 12, 15).add(const Duration(seconds: 44)),
+        within: duplicateWindow,
+      ),
+      isTrue,
+    );
+    expect(
+      queue.containsEquivalent(
+        uuid,
+        DateTime(2026, 12, 15).add(duplicateWindow),
+        within: duplicateWindow,
+      ),
+      isFalse,
+    );
+  });
+
+  test('native replay imports once and leaves delivery to the native worker', () {
+    final queue = SosEventQueue();
+    final detectedAt = DateTime(2026, 12, 15);
+
+    for (var replay = 0; replay < 2; replay++) {
+      queue.importNative(
+        id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+        uuid: 'UUID',
+        timestamp: detectedAt,
+        workerManaged: true,
+        delivered: false,
+        duplicateWindow: const Duration(seconds: 45),
+      );
+    }
+
+    expect(queue.events, hasLength(1));
+    expect(queue.pending, hasLength(1));
+    expect(queue.deliveryPending, isEmpty);
+
+    queue.importNative(
+      id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: true,
+      delivered: true,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+
+    expect(queue.events, hasLength(1));
+    expect(queue.pending, isEmpty);
+
+    final restored = SosEventQueue()..loadJson(queue.toJson());
+    expect(restored.events.single.nativeEventId, contains('UUID'));
+    expect(restored.deliveryPending, isEmpty);
+    expect(restored.pending, isEmpty);
+  });
+
+  test('legacy native import remains in the Dart delivery queue', () {
+    final queue = SosEventQueue();
+    final detectedAt = DateTime(2026, 12, 15);
+
+    queue.importNative(
+      id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: false,
+      delivered: false,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+
+    expect(queue.events, hasLength(1));
+    expect(queue.deliveryPending, hasLength(1));
+    expect(queue.events.single.nativeEventId, isNull);
+
+    queue.events.single.delivered = true;
+    queue.importNative(
+      id: '${detectedAt.millisecondsSinceEpoch}-UUID',
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: false,
+      delivered: false,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+    expect(queue.pending, isEmpty);
+    expect(queue.deliveryPending, isEmpty);
+  });
+
+  test('ambiguous native import restores Dart ownership without duplicating', () {
+    final queue = SosEventQueue();
+    final detectedAt = DateTime(2026, 12, 15);
+    final id = '${detectedAt.millisecondsSinceEpoch}-UUID';
+
+    queue.importNative(
+      id: id,
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: true,
+      delivered: false,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+    queue.importNative(
+      id: id,
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: false,
+      delivered: false,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+
+    expect(queue.events, hasLength(1));
+    expect(queue.events.single.nativeEventId, isNull);
+    expect(queue.deliveryPending, hasLength(1));
+
+    queue.importNative(
+      id: id,
+      uuid: 'UUID',
+      timestamp: detectedAt,
+      workerManaged: false,
+      delivered: true,
+      duplicateWindow: const Duration(seconds: 45),
+    );
+    expect(queue.deliveryPending, isEmpty);
   });
 }

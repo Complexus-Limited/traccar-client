@@ -1,82 +1,101 @@
 package org.traccar.client
 
 object B10SosDecoderParityTest {
+    private val manufacturerData = byteArrayOf(
+        0x02, 0x15, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x0e, 0x0f,
+        0x10, 0x11, 0xc5.toByte()
+    )
+
     @JvmStatic
     fun main(args: Array<String>) {
         val tests = listOf(
-            "Dart parity vector" to ::testDartParityVector,
-            "invalid service UUID" to ::testInvalidServiceUuid,
-            "invalid payload lengths" to ::testInvalidPayloadLengths,
-            "18-byte payload without TX power" to ::testPayloadWithoutTxPower
+            "verified iBeacon manufacturer vector" to ::testIBeaconVector,
+            "INFO and ACC advertisements are not SOS" to ::testNonIBeaconAdvertisements,
+            "registered UUID and MAC are both required" to ::testRegistrationMatch,
+            "malformed manufacturer data is rejected" to ::testMalformedData
         )
         val failures = mutableListOf<String>()
-
         tests.forEach { (name, test) ->
             try {
                 test()
                 println("PASS: $name")
             } catch (error: AssertionError) {
-                failures.add("$name: ${error.message}")
+                failures += "$name: ${error.message}"
                 println("FAIL: $name: ${error.message}")
             }
         }
-
         if (failures.isNotEmpty()) {
             throw AssertionError("${failures.size} of ${tests.size} tests failed")
         }
         println("All ${tests.size} tests passed")
     }
 
-    private fun testDartParityVector() {
-        val payload = byteArrayOf(
-            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
-            0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0xC5.toByte()
-        )
-        val frame = B10SosDecoder.decode("a5fd", payload)
-            ?: throw AssertionError("Expected the decoder to return a frame")
+    private fun testIBeaconVector() {
+        val frame = B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData)
+            ?: throw AssertionError("Expected the verified iBeacon to decode")
+        check(frame.uuid == "00010203-0405-0607-0809-0A0B0C0D0E0F", "Unexpected UUID ${frame.uuid}")
+        check(frame.major == 0x0e0f, "Unexpected major ${frame.major}")
+        check(frame.minor == 0x1011, "Unexpected minor ${frame.minor}")
+        check(frame.txPower == -59, "Unexpected transmit power ${frame.txPower}")
+    }
 
-        val mismatches = buildList {
-            if (frame.uuid != "FDA50001-0203-0405-0607-08090A0B0C0D") {
-                add("UUID expected FDA50001-0203-0405-0607-08090A0B0C0D but was ${frame.uuid}")
-            }
-            if (frame.major != 3599) {
-                add("Major expected 3599 but was ${frame.major}")
-            }
-            if (frame.minor != 4113) {
-                add("Minor expected 4113 but was ${frame.minor}")
-            }
-            if (frame.txPower != -59) {
-                add("TX power expected -59 but was ${frame.txPower}")
-            }
+    private fun testNonIBeaconAdvertisements() {
+        val infoFrame = byteArrayOf(0xa1.toByte(), 0x08, 0x64, 0x66, 0x55, 0x44)
+        val accFrame = byteArrayOf(0xa1.toByte(), 0x03, 0x64, 0, 0, 0, 0)
+        if (B10SosDecoder.decodeManufacturerData(0xffe1, infoFrame) != null) {
+            throw AssertionError("INFO frame was treated as SOS")
         }
-        if (mismatches.isNotEmpty()) {
-            throw AssertionError(mismatches.joinToString("; "))
+        if (B10SosDecoder.decodeManufacturerData(0xffe1, accFrame) != null) {
+            throw AssertionError("ACC frame was treated as SOS")
+        }
+        if (B10SosDecoder.decodeManufacturerData(0x004c, infoFrame) != null) {
+            throw AssertionError("Service-data payload was treated as iBeacon SOS")
         }
     }
 
-    private fun testInvalidServiceUuid() {
-        val payload = ByteArray(19)
-        val frame = B10SosDecoder.decode("1234", payload)
-        if (frame != null) {
-            throw AssertionError("Expected an invalid service UUID to be rejected")
+    private fun testRegistrationMatch() {
+        val frame = B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData)
+        if (!B10SosDecoder.matchesRegistration(
+                frame,
+                "c3:00:00:9a:b1:a7",
+                "00010203-0405-0607-0809-0A0B0C0D0E0F",
+                "C3:00:00:9A:B1:A7"
+            )
+        ) {
+            throw AssertionError("Matching registered beacon was rejected")
+        }
+        if (B10SosDecoder.matchesRegistration(
+                frame,
+                "c3:00:00:9a:b1:a7",
+                "00010203-0405-0607-0809-0A0B0C0D0E10",
+                "C3:00:00:9A:B1:A7"
+            )
+        ) {
+            throw AssertionError("Unregistered UUID was accepted")
+        }
+        if (B10SosDecoder.matchesRegistration(
+                frame,
+                "c3:00:00:9a:b1:a8",
+                frame?.uuid,
+                "C3:00:00:9A:B1:A7"
+            )
+        ) {
+            throw AssertionError("Unregistered MAC was accepted")
         }
     }
 
-    private fun testInvalidPayloadLengths() {
-        for (length in listOf(17, 20)) {
-            val frame = B10SosDecoder.decode("a5fd", ByteArray(length))
-            if (frame != null) {
-                throw AssertionError("Expected payload length $length to be rejected")
-            }
+    private fun testMalformedData() {
+        if (B10SosDecoder.decodeManufacturerData(0x004c, manufacturerData.copyOf(22)) != null) {
+            throw AssertionError("Truncated manufacturer data was accepted")
+        }
+        val notIBeacon = manufacturerData.copyOf().also { it[1] = 0x16 }
+        if (B10SosDecoder.decodeManufacturerData(0x004c, notIBeacon) != null) {
+            throw AssertionError("Non-iBeacon manufacturer data was accepted")
         }
     }
 
-    private fun testPayloadWithoutTxPower() {
-        val frame = B10SosDecoder.decode("a5fd", ByteArray(18))
-            ?: throw AssertionError("Expected an 18-byte payload to decode")
-        if (frame.txPower != null) {
-            throw AssertionError("Expected TX power to be absent but was ${frame.txPower}")
-        }
+    private fun check(condition: Boolean, message: String) {
+        if (!condition) throw AssertionError(message)
     }
 }
-

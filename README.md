@@ -51,18 +51,36 @@ stores the SOS UUID separately from the optional MAC address. The MAC is registr
 metadata only; it is not used to derive the UUID.
 
 The current Traccar Client SDK exposes `requestPosition(alarm: 'sos')` and reports
-whether that upload succeeded. The app persists pending SOS events and retries while
-running or when it next resumes. SDK limitations mean the beacon UUID, source, and
-original detection timestamp are retained in the local delivery queue but cannot be
-attached as custom attributes to the uploaded position. Confirm Traccar server alarm
-mapping and notification rules separately; an `alarm=sos` upload does not by itself
-guarantee a server notification.
+whether the HTTP upload was accepted. Android uses expedited, unique WorkManager work
+with a connected-network constraint to send durable native events independently of
+the Flutter UI; failed attempts remain queued for WorkManager retry. Expedited quota
+exhaustion falls back to regular work. SDK limitations mean the beacon UUID, source,
+and original detection timestamp are retained locally but cannot be attached as
+custom attributes to the uploaded position. HTTP acceptance does not confirm that
+Traccar processed the alarm or generated a notification; confirm server rules
+separately.
 
-Android BLE monitoring is foreground-only and can be paused by the OS or app lifecycle.
+Android 8.0 and later use a manufacturer-filtered BLE `PendingIntent` scan for the
+registered iBeacon UUID; Android 7.x uses an in-process scan callback. Both validate
+the advertised UUID and MAC and durably queue SOS events before enqueueing WorkManager
+delivery. New worker-managed events are imported without a competing Dart upload and
+acknowledged after the worker reports an accepted upload. Legacy six-field outbox
+events and ambiguous transitional records remain Dart-managed and are acknowledged
+after durable Flutter import. Android 10+ also requires background
+location for the SDK's location request; Android 10/11 need background location for
+locked-screen scanning, and Android 12+ scanning uses Nearby Devices permission
+without requiring `BLUETOOTH_CONNECT`. Android 8.0+ pending-intent scans can wake the
+receiver after process death; Android 7.x scanning requires the process. WorkManager
+is subject to Doze, OEM scheduling and permission
+restrictions, so delivery timing is best-effort, not guaranteed. A duplicate upload
+is possible if the server accepts it and the process dies before success is saved
+locally because the SDK/server protocol
+exposes no idempotency key. Locked-screen capture and Traccar receipt still need
+physical-device and server verification.
+
 iOS uses CoreLocation iBeacon region monitoring for the selected UUID, subject to
 Always Location authorization and Apple's background execution behavior. Neither
-platform has been validated on physical devices as part of this source change; this
-feature is not an emergency-grade monitoring guarantee.
+platform has been validated on physical devices as part of this source change.
 
 ### Physical-device validation checklist
 
@@ -74,13 +92,14 @@ feature is not an emergency-grade monitoring guarantee.
    Traccar endpoint.
 3. Check Traccar's received position and server-side event rules. Confirm that its
    `alarm=sos` field produces the intended alert; the app does not set server rules.
-4. Disconnect network access during a test activation, then restore it and bring the
-   app back to the foreground. Confirm the local queue remains pending until the SDK
-   confirms an upload.
+4. Disconnect network access during a test activation and keep the app closed. Verify
+   the native outbox remains pending, restore connectivity, and confirm WorkManager
+   retries without opening Flutter. Check the received position separately from
+   server-side alarm/notification processing.
 5. On Android, test Bluetooth off, permission denial, location services off, screen
    lock, backgrounding, battery restrictions, and force-stop behavior on supported
-   Android versions. Disabling battery optimization does not enable background scanning.
-   Scanning is intentionally foreground-only in this implementation.
+   Android versions. Disabling battery optimization does not remove OS scheduling
+   restrictions or guarantee delivery.
 6. On iOS, test Bluetooth and location permission states, region entry/exit, app
    suspension and termination. Region wakeups and delivery depend on iOS authorization
    and OS behavior and must not be assumed reliable without device testing.

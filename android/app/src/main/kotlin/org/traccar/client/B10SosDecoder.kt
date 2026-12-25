@@ -1,8 +1,9 @@
 package org.traccar.client
 
 object B10SosDecoder {
-    private const val SOS_SERVICE_UUID_SHORT = "a5fd"
-    private const val SOS_SERVICE_UUID_EXTENDED = "0000a5fd-0000-1000-8000-00805f9b34fb"
+    private const val APPLE_COMPANY_ID = 0x004c
+    private const val IBEACON_PREFIX_1 = 0x02
+    private const val IBEACON_PREFIX_2 = 0x15
 
     data class B10SosFrame(
         val uuid: String,
@@ -11,78 +12,63 @@ object B10SosDecoder {
         val txPower: Int?
     )
 
-    fun decode(serviceUuid: String?, serviceData: ByteArray): B10SosFrame? {
-        // Make UUID optional - can be passed empty or null
-        val uuidToUse = when {
-            serviceUuid == null -> ""
-            !serviceUuid.isNullOrBlank() -> parseShortUuid(serviceUuid) ?: ""
-            else -> ""
-        }
-
-        if (serviceData.size !in 18..19) {
+    fun decodeManufacturerData(companyId: Int, data: ByteArray): B10SosFrame? {
+        if (companyId != APPLE_COMPANY_ID || data.size != 23 ||
+            data[0] != IBEACON_PREFIX_1.toByte() ||
+            data[1] != IBEACON_PREFIX_2.toByte()
+        ) {
             return null
         }
 
-        val shortUuid = uuidToUse.ifBlank { parseShortUuid("a5fd") }
-
-        // Per Dart spec: UUID is FD A5 followed by serviceData bytes 0-13 (total 16 bytes)
-        // Major and minor are at serviceData[14-17]
-        
-        // Build UUID: [0xfd, 0xa5] + serviceData[0..13] - treat all as unsigned
-        val uuidBytes = byteArrayOf(0xfd.toByte(), 0xa5.toByte()) + 
-            serviceData.copyOfRange(0, 14)
-
-        if (uuidBytes.size != 16) {
-            return null
-        }
-
-        // Convert bytes to uppercase hex string
-        val hexChars = buildString(32) {
-            for (b in uuidBytes) {
-                append((b.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0'))
-            }
-        }
-
-        // Format: XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
-        val uuidFormatted = "${hexChars.substring(0, 8)}-${hexChars.substring(8, 12)}-" +
-            "${hexChars.substring(12, 16)}-${hexChars.substring(16, 20)}-" +
-            "${hexChars.substring(20)}"
-
-        // Major: big-endian at positions 14-15 of serviceData (treat as unsigned)
-        val major = ((serviceData[14].toInt() and 0xFF) shl 8) or (serviceData[15].toInt() and 0xFF)
-
-        // Minor: big-endian at positions 16-17 of serviceData (treat as unsigned)
-        val minor = ((serviceData[16].toInt() and 0xFF) shl 8) or (serviceData[17].toInt() and 0xFF)
-
-        // TX power: optional signed byte at position 18
-        val txPower = if (serviceData.size == 19) {
-            val rawUnsigned = serviceData[18].toInt() and 0xFF
-            when {
-                rawUnsigned > 127 -> rawUnsigned - 256
-                else -> rawUnsigned
-            }
-        } else null
-
-        return B10SosFrame(uuid = uuidFormatted, major = major, minor = minor, txPower = txPower)
+        val uuidHex = data.copyOfRange(2, 18).toHex()
+        val uuid = "${uuidHex.substring(0, 8)}-${uuidHex.substring(8, 12)}-" +
+            "${uuidHex.substring(12, 16)}-${uuidHex.substring(16, 20)}-" +
+            uuidHex.substring(20)
+        val major = unsignedShort(data, 18)
+        val minor = unsignedShort(data, 20)
+        val rawTxPower = data[22].toInt() and 0xff
+        val txPower = if (rawTxPower > 127) rawTxPower - 256 else rawTxPower
+        return B10SosFrame(uuid, major, minor, txPower)
     }
 
-    private fun parseShortUuid(serviceUuid: String): String? {
-        val normalized = serviceUuid
-            .lowercase()
-            .replace("-", "")
-            .replace("[{}]".toRegex(), "")
-
-        if (normalized == SOS_SERVICE_UUID_SHORT) {
-            return SOS_SERVICE_UUID_SHORT
+    fun normalizeMac(value: String?): String? {
+        val candidate = value?.trim() ?: return null
+        if (!candidate.matches(Regex(
+                "^(?:[0-9A-Fa-f]{12}|(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})$"
+            ))
+        ) {
+            return null
         }
+        val hex = candidate.replace(":", "").replace("-", "").uppercase()
+        if (!hex.matches(Regex("[0-9A-F]{12}"))) return null
+        return hex.chunked(2).joinToString(":")
+    }
 
-        // Handle extended UUID format: 0000a5fd-0000-1000-8000-00805f9b34fb or with braces
-        val expectedExtendedShortKey = SOS_SERVICE_UUID_EXTENDED.replace("-", "")
-        if (normalized == expectedExtendedShortKey) {
-            return "a5fd"
-        }
+    fun matchesRegistration(
+        frame: B10SosFrame?,
+        advertisedMac: String?,
+        registeredUuid: String?,
+        registeredMac: String?
+    ): Boolean {
+        val expectedUuid = normalizeUuid(registeredUuid) ?: return false
+        val expectedMac = normalizeMac(registeredMac) ?: return false
+        return frame != null &&
+            normalizeUuid(frame.uuid) == expectedUuid &&
+            normalizeMac(advertisedMac) == expectedMac
+    }
 
-        return null
+    fun normalizeUuid(value: String?): String? {
+        val hex = value?.replace("-", "")?.trim()?.uppercase() ?: return null
+        if (!hex.matches(Regex("[0-9A-F]{32}"))) return null
+        return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-" +
+            "${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}"
+    }
+
+    private fun unsignedShort(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xff) shl 8) or (data[offset + 1].toInt() and 0xff)
+
+    private fun ByteArray.toHex(): String = joinToString("") {
+        (it.toInt() and 0xff).toString(16).uppercase().padStart(2, '0')
     }
 }
 

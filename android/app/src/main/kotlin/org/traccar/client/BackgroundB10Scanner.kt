@@ -1,278 +1,152 @@
 package org.traccar.client
 
 import android.Manifest
+import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Base64
 import android.util.Log
-import java.text.SimpleDateFormat
-import java.util.*
 
-/**
- * Check if this is a debug build using ApplicationInfo.FLAG_DEBUGGABLE.
- */
-fun isDebugBuild(context: Context): Boolean {
-    if (context == null) return false
-    
-    val packageInfo = context.packageManager.getApplicationInfo(
-        context.packageName, 0
-    )
-    // Use traditional way - Kotlin doesn't support `and` operator for this purpose
-    // Just check if it's debug by comparing to expected value or checking a different property
-    // FLAG_DEBUGGABLE is int type, compare Int with Int
-    return (packageInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-}
-
-const val TAG = "BackgroundB10Scanner"
-
-// Constants for B10 scanning - use function instead of const for complex type
-fun getScanSettings(): ScanSettings {
-    return ScanSettings.Builder()
-        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-        .build()
-}
-
-fun getScanFilters(): List<ScanFilter> {
-    return listOf(
-        ScanFilter.Builder()
-            .setDeviceName("B10*")
-            .build(),
-        ScanFilter.Builder()
-            .setDeviceName("*B10*")
-            .build()
-    )
-}
-
-/**
- * Background BLE scanner for Minew B10 beacons with SOS detection.
- */
 object BackgroundB10Scanner {
-    
-    private var lastRestoreAt: Long = 0
-    
-    /**
-     * Extract MAC address from ScanResult.
-     */
-    private fun extractMac(result: ScanResult): String? {
-        // Get device ID - Android BLE API uses .address property which returns String?
-        val deviceId = result.device.address ?: return null
-        
-        val macParts = deviceId.split(":")
-        if (macParts.size >= 6) {
-            // Reassemble MAC address properly
-            return "${macParts[0]}:${macParts[1]}:${macParts[2]}:${macParts[3]}:${macParts[4]}:${macParts[5]}"
-        }
-        
-        return null
-    }
-    
-    /**
-     * Extract UUID from ScanResult by decoding B10 SOS advertisements.
-     */
-    private fun extractUuid(result: ScanResult): String? {
-        return try {
-            // Extract service data from map - serviceData is Map<ParcelUuid, ByteArray>, get first value
-            val serviceDataMap = result.scanRecord?.serviceData ?: return null
-            val serviceData = serviceDataMap.values.firstOrNull() ?: return null
-            
-            // Decode using B10SosDecoder - returns decoded frame or null if not SOS
-            // B10 beacons advertise UUID in service data first for low-latency discovery (per Dart SDK spec)
-            val decodedFrame = B10SosDecoder.decode("", serviceData)
-            
-            if (decodedFrame == null) {
-                // Not a valid SOS advertisement - could be advertising data or non-B10 device
-                Log.d(TAG, "Not a B10 SOS advertisement")
-                return null
-            }
-            
-            Log.d(TAG, "Decoded SOS: UUID=${decodedFrame.uuid} Major=${decodedFrame.major} Minor=${decodedFrame.minor}")
-            
-            // Extract the actual UUID from the decoded frame
-            return decodedFrame.uuid
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Error decoding SOS advertisement: ${e.message}")
-            null
-        }
-    }
+    private const val TAG = "BackgroundB10Scanner"
+    private const val REQUEST_CODE = 7106
+    private const val APPLE_COMPANY_ID = 0x004c
+    private const val IBEACON_PREFIX_1 = 0x02
+    private const val IBEACON_PREFIX_2 = 0x15
+    private var legacyScanner: BluetoothLeScanner? = null
+    private var legacyCallback: ScanCallback? = null
 
-    /**
-     * Convert a list of bytes to a hex string representation.
-     */
-    private fun extractRawData(serviceData: ByteArray?): String? {
-        return try {
-            if (serviceData == null || serviceData.isEmpty()) {
-                return null
-            }
-            
-            // Join bytes as lowercase hex strings
-            val result = StringBuilder()
-            for (byteVal in serviceData) {
-                // Convert byte to unsigned int and then to hex
-                val unsignedByte = if (byteVal < 0) 256 + byteVal else byteVal
-                result.append(String.format("%02x", unsignedByte))
-            }
-            
-            return result.toString()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error converting service data to hex: ${e.message}")
-            null
-        }
-    }
+    fun restore(context: Context): Boolean {
+        val preferences = context.getSharedPreferences("beacon_region", Context.MODE_PRIVATE)
+        val uuid = B10SosDecoder.normalizeUuid(
+            preferences.getString("registered_beacon_uuid", null)
+        ) ?: return false
+        val mac = B10SosDecoder.normalizeMac(
+            preferences.getString("registered_beacon_mac", null)
+        ) ?: return false
 
-    /**
-     * Broadcast SOS scan result with full data for Flutter to process.
-     */
-    private fun broadcastSOSResult(context: Context, mac: String?, uuid: String?, rawDataHex: String?) {
         try {
-            val intent = Intent("org.traccar.client.B10Scanner.SCAN_RESULT").apply {
-                putExtra("mac", mac ?: "unknown")
-                putExtra("uuid", uuid ?: "?")
-                putExtra("rawData", rawDataHex ?: "")
+            if (NativeSosEventStore(
+                    java.io.File(context.filesDir, B10SosDeliveryWorker.OUTBOX_FILE)
+                ).pendingDelivery().isNotEmpty()
+            ) {
+                B10SosDeliveryWorker.enqueue(context)
             }
-            
-            context.sendBroadcast(intent)
-            Log.d(TAG, "Broadcast SOS result: MAC=$mac UUID=$uuid")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error broadcasting SOS result: ${e.message}")
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not schedule pending B10 SOS delivery", error)
         }
-    }
 
-    /**
-     * Restore scanner state (called from BootReceiver or MainActivity).
-     * @param registrationJson Optional JSON string containing registered beacon UUID and MAC from Flutter.
-     */
-    fun restore(context: Context, registrationJson: String? = null) {
-        // Only restore in debug builds for safety
-        if (!isDebugBuild(context)) return
-        
+        if (!hasScanPermissions(context)) {
+            Log.w(TAG, "BLE scan permissions are unavailable")
+            return false
+        }
+
+        val scanner = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+            ?.adapter?.bluetoothLeScanner
+        if (scanner == null) {
+            Log.w(TAG, "Bluetooth LE scanner is unavailable")
+            return false
+        }
+
+        val manufacturerPrefix = byteArrayOf(
+            IBEACON_PREFIX_1.toByte(),
+            IBEACON_PREFIX_2.toByte()
+        ) + uuid.replace("-", "").chunked(2).map { it.toInt(16).toByte() }
+        val manufacturerMask = ByteArray(manufacturerPrefix.size) { 0xff.toByte() }
+        val filter = ScanFilter.Builder()
+            .setDeviceAddress(mac)
+            .setManufacturerData(APPLE_COMPANY_ID, manufacturerPrefix, manufacturerMask)
+            .build()
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
+            .build()
         try {
-            val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-                ?: run {
-                    Log.e(TAG, "No BluetoothManager available")
-                    return
-                }
-            
-            // If registration is provided via MethodChannel, log it for verification
-            if (registrationJson != null) {
-                Log.d(TAG, "Scanner restoration with registered beacon: $registrationJson")
-            }
-            
-            // Check for runtime permission on Android 6.0+
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val bluetoothPermission = Manifest.permission.BLUETOOTH_SCAN
-                val locationPermission = Manifest.permission.ACCESS_FINE_LOCATION
-                
-                if (context.checkSelfPermission(bluetoothPermission) != PackageManager.PERMISSION_GRANTED ||
-                    context.checkSelfPermission(locationPermission) != PackageManager.PERMISSION_GRANTED) {
-                    Log.w(TAG, "Missing BLE scanning permissions")
-                    return
-                }
-            }
-            
-            // Create scanner and filters
-            val bluetoothLeScanner = bluetoothManager.adapter?.let {
-                it.bluetoothLeScanner
-            } ?: run {
-                Log.e(TAG, "No BluetoothLeScanner available")
-                return
-            }
-            
-            val scanFilters: List<ScanFilter>? = getScanFilters()
-            val scanSettings = getScanSettings()
-            
-            // Start scanning with callback - Android expects List and either PendingIntent or ScanCallback
-            bluetoothLeScanner.startScan(scanFilters, scanSettings, object : ScanCallback() {
-                override fun onScanResult(callbackType: Int, result: ScanResult) {
-                    super.onScanResult(0, result)
-                    
-                    try {
-                        // Only process B10 beacons (simple device name check)
-                        val deviceName = result.device.name ?: ""
-                        if (deviceName.contains("B10", ignoreCase = true)) {
-                            // Extract MAC and UUID from scan result
-                            val mac = extractMac(result) ?: "unknown"
-                            val uuid = extractUuid(result) ?: "?"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val oldPendingIntent = scanPendingIntent(context, immutable = true)
+                scanner.stopScan(oldPendingIntent)
+                oldPendingIntent.cancel()
+                val pendingIntent = scanPendingIntent(context)
+                scanner.stopScan(pendingIntent)
+                scanner.startScan(listOf(filter), settings, pendingIntent)
+            } else {
+                legacyCallback?.let { legacyScanner?.stopScan(it) }
+                val callback = object : ScanCallback() {
+                    override fun onScanResult(callbackType: Int, result: ScanResult) {
+                        B10ScanReceiver.processScanResults(context, listOf(result))
+                    }
 
-                            Log.d(TAG, "Scanning B10: MAC=$mac UUID=$uuid")
-                            
-                            // If we successfully extracted a UUID (meaning it's an SOS advertisement),
-                            // broadcast the result for delivery
-                            if (uuid != "?") {
-                                // Extract raw service data for forwarding to Flutter - convert byte array to hex string
-                                val serviceDataMap = result.scanRecord?.serviceData ?: return@onScanResult
-                                val rawData = extractRawData(serviceDataMap.values.firstOrNull()) ?: ""
-                                broadcastSOSResult(context, mac, uuid, rawData)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Error processing scan result: ${e.message}")
+                    override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                        B10ScanReceiver.processScanResults(context, results)
                     }
                 }
-                
-                override fun onBatchScanResults(results: List<ScanResult>) {
-                    super.onBatchScanResults(results)
-                    // Process batch results one at a time
-                    for (result in results) {
-                        onScanResult(0, result)
-                    }
-                }
-                
-                override fun onScanFailed(errorCode: Int) {
-                    super.onScanFailed(errorCode)
-                    if (errorCode == 127) { // ADVERTISEMENT_TIMEOUT - scanning stopped normally
-                        Log.d(TAG, "Scanning stopped by application")
-                    } else {
-                        Log.e(TAG, "Scanning failed with code: $errorCode")
-                    }
-                }
-            })
-            
-            lastRestoreAt = System.currentTimeMillis()
-            Log.d(TAG, "Scanner restored - last restore at: ${lastRestoreAt}")
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during restore: ${e.message}", e)
-        }
-    }
-    
-    /**
-     * Stop background scanning.
-     */
-    fun stop(context: Context?) {
-        try {
-            val bluetoothManager = context?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            
-            if (bluetoothManager != null) {
-                val bluetoothLeScanner = bluetoothManager.adapter?.bluetoothLeScanner
-                
-                if (bluetoothLeScanner != null) {
-                    // Use anonymous callback - stop without doing anything
-                    bluetoothLeScanner.stopScan(object : ScanCallback() {})
-                    
-                    Log.d(TAG, "Scanning stopped")
-                }
+                scanner.startScan(listOf(filter), settings, callback)
+                legacyScanner = scanner
+                legacyCallback = callback
             }
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during stop: ${e.message}", e)
+            Log.i(TAG, "Registered iBeacon SOS background scan restored")
+            return true
+        } catch (error: SecurityException) {
+            Log.w(TAG, "BLE scan permission was revoked", error)
+        } catch (error: IllegalStateException) {
+            Log.e(TAG, "Could not restore BLE scan", error)
+        }
+        return false
+    }
+
+    fun stop(context: Context) {
+        val scanner = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+            ?.adapter?.bluetoothLeScanner ?: return
+        if (!hasScanPermissions(context)) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                scanner.stopScan(scanPendingIntent(context))
+                val oldPendingIntent = scanPendingIntent(context, immutable = true)
+                scanner.stopScan(oldPendingIntent)
+                oldPendingIntent.cancel()
+            } else {
+                legacyCallback?.let { legacyScanner?.stopScan(it) }
+                legacyCallback = null
+                legacyScanner = null
+            }
+        } catch (error: SecurityException) {
+            Log.w(TAG, "BLE scan permission was revoked before stopping", error)
         }
     }
-    
-    /**
-     * Get restore timestamp.
-     */
-    fun getRestoreTimestamp(): Long {
-        return lastRestoreAt
+
+    internal fun scanPendingIntent(context: Context, immutable: Boolean = false): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE,
+            Intent(context, B10ScanReceiver::class.java).setAction(
+                "org.traccar.client.B10Scanner.PENDING_SCAN"
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or when {
+                immutable -> PendingIntent.FLAG_IMMUTABLE
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
+                else -> 0
+            }
+        )
+
+    private fun hasScanPermissions(context: Context): Boolean {
+        val sdkInt = Build.VERSION.SDK_INT
+        return hasB10ScanPermissions(
+            sdkInt = sdkInt,
+            bluetoothScanGranted = sdkInt < Build.VERSION_CODES.S ||
+                context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED,
+            fineLocationGranted = context.checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED,
+            backgroundLocationGranted = sdkInt < Build.VERSION_CODES.Q ||
+                context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
 }

@@ -1,0 +1,106 @@
+name: Android Verification
+
+on:
+  push:
+    branches: [copilot/complexus-b10-clean-sos-detection]
+  pull_request:
+    branches: [complexus-b10-clean]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+
+      - name: Get Flutter dependencies
+        id: pub
+        run: |
+          set -o pipefail
+          mkdir -p ci-logs
+          flutter pub get 2>&1 | tee ci-logs/pub-get.log
+
+      - name: Analyze Flutter
+        if: ${{ !cancelled() && steps.pub.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          flutter analyze 2>&1 | tee ci-logs/flutter-analyze.log
+
+      - name: Test native SOS handoff
+        if: ${{ !cancelled() && steps.pub.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          flutter test test/complexus/native_sos_handoff_test.dart 2>&1 | tee ci-logs/flutter-test.log
+
+      - name: Prepare Android build
+        id: android
+        if: ${{ !cancelled() && steps.pub.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          flutter build apk --debug --config-only --no-pub 2>&1 | tee ci-logs/android-prepare.log
+
+      - name: Android unit tests
+        if: ${{ !cancelled() && steps.android.outcome == 'success' }}
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle :app:testDebugUnitTest --no-daemon 2>&1 | tee ../ci-logs/android-unit-tests.log
+
+      - name: Assemble debug APK
+        id: debug
+        if: ${{ !cancelled() && steps.android.outcome == 'success' }}
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon 2>&1 | tee ../ci-logs/assemble-debug.log
+
+      - name: Assemble release
+        if: ${{ !cancelled() && steps.android.outcome == 'success' }}
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon 2>&1 | tee ../ci-logs/assemble-release.log
+
+      - name: Upload verification logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-verification-logs
+          path: |
+            ci-logs/
+            build/app/test-results/
+          if-no-files-found: warn
+
+      - name: Upload debug APK
+        if: ${{ !cancelled() && steps.debug.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
